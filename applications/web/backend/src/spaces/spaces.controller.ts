@@ -50,8 +50,14 @@ const photoStorage = diskStorage({
     cb(null, `${unique}${PHOTO_TYPES[file.mimetype]}`);
   },
 });
+/*
+ * Hard upload limits at twice the allowed size: a file a little too big still gets the usual
+ * validation reply, a huge one is stopped before it fills memory or disk.
+ */
+const MB = 1024 * 1024;
 const photoUpload = {
   storage: photoStorage,
+  limits: { fileSize: 10 * MB },
   fileFilter: (_req: unknown, file: Express.Multer.File, cb: (e: Error | null, ok: boolean) => void) =>
     PHOTO_TYPES[file.mimetype] ? cb(null, true) : cb(new BadRequestException('Photos must be JPEG, PNG or WebP images'), false),
 };
@@ -141,7 +147,7 @@ export class SpacesController {
 
   // POST /spaces/:id/infer — run AI inference on uploaded image
   @Post(':id/infer')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * MB } }))
   inferOccupancy(
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,

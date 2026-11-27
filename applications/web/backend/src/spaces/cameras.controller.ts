@@ -52,7 +52,8 @@ export class CamerasController {
 
   // PUT /spaces/:spaceId/cameras/:cameraId/frame — upload the camera's latest picture and read its slots
   @Put(':cameraId/frame')
-  @UseInterceptors(FileInterceptor('file'))
+  // hard limit at twice the allowed 10 MB, so a huge upload is stopped early
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024 } }))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {

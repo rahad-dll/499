@@ -9,6 +9,7 @@ from db.mongodb import get_collection
 from models.schemas import FrameResponse, FrameSlot, VideoFrameRequest, VideoFrameResponse, VideoInfo
 from predictor import analyse_frame, analyse_image
 import video_source
+from uploads import read_upload
 
 router = APIRouter(prefix="/api/v1/inference", tags=["frames"])
 
@@ -39,7 +40,7 @@ async def read_frame(
         if s.x2 <= s.x1 or s.y2 <= s.y1:
             raise HTTPException(status_code=422, detail=f"slot {s.slot_id}: needs x1 < x2 and y1 < y2")
 
-    results = analyse_frame(await file.read(), [s.model_dump() for s in slot_list], model_name=model)
+    results = analyse_frame(await read_upload(file), [s.model_dump() for s in slot_list], model_name=model)
 
     doc = {
         "space_id":   space_id,

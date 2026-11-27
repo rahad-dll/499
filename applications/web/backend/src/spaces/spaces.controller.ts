@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -25,7 +26,7 @@ import {
   getSchemaPath,
 } from '@nestjs/swagger';
 import { diskStorage } from 'multer';
-import { extname, join } from 'path';
+import { join } from 'path';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -37,14 +38,23 @@ import { UpdateSpaceDto } from './dto/update-space.dto';
 import { SpacePublicDto } from './dto/space-public.dto';
 import { SpacesService } from './spaces.service';
 
-// photos land in uploads/spaces/ relative to cwd
+/*
+ * Photos land in uploads/spaces/ relative to cwd. Uploads are served publicly, so only images are
+ * kept, and the file extension comes from the image type, never from the uploaded name.
+ */
+const PHOTO_TYPES: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
 const photoStorage = diskStorage({
   destination: join(process.cwd(), 'uploads', 'spaces'),
   filename: (_req, file, cb) => {
     const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${unique}${extname(file.originalname)}`);
+    cb(null, `${unique}${PHOTO_TYPES[file.mimetype]}`);
   },
 });
+const photoUpload = {
+  storage: photoStorage,
+  fileFilter: (_req: unknown, file: Express.Multer.File, cb: (e: Error | null, ok: boolean) => void) =>
+    PHOTO_TYPES[file.mimetype] ? cb(null, true) : cb(new BadRequestException('Photos must be JPEG, PNG or WebP images'), false),
+};
 
 @ApiTags('spaces')
 @ApiBearerAuth()
@@ -56,7 +66,7 @@ export class SpacesController {
 
   // POST /spaces  — create with optional photos
   @Post()
-  @UseInterceptors(FilesInterceptor('photos', 10, { storage: photoStorage }))
+  @UseInterceptors(FilesInterceptor('photos', 10, photoUpload))
   create(
     @Body() dto: CreateSpaceDto,
     @CurrentUser() user: JwtPayload,
@@ -148,7 +158,7 @@ export class SpacesController {
 
   // POST /spaces/:id/photos — add more photos later
   @Post(':id/photos')
-  @UseInterceptors(FilesInterceptor('photos', 10, { storage: photoStorage }))
+  @UseInterceptors(FilesInterceptor('photos', 10, photoUpload))
   addPhotos(
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,

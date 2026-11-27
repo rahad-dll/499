@@ -80,6 +80,8 @@ export class SpacesService {
     if (!isFinite(radiusKm) || radiusKm <= 0) {
       radiusKm = 5;
     }
+    // the apps ask for 1 to 10 km; a cap keeps one request from loading every lot
+    radiusKm = Math.min(radiusKm, 25);
 
     const deltaLat = radiusKm / 111;
     const deltaLng = radiusKm / (111 * Math.cos((lat * Math.PI) / 180));

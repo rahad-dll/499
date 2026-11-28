@@ -25,8 +25,6 @@ import {
   ApiTags,
   getSchemaPath,
 } from '@nestjs/swagger';
-import { diskStorage } from 'multer';
-import { join } from 'path';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -36,28 +34,18 @@ import type { JwtPayload } from '../auth/strategies/jwt.strategy';
 import { CreateSpaceDto } from './dto/create-space.dto';
 import { UpdateSpaceDto } from './dto/update-space.dto';
 import { SpacePublicDto } from './dto/space-public.dto';
-import { SpacesService } from './spaces.service';
-import { PhotoFilePipe } from './photo-file.pipe';
+import { PHOTO_TYPES, SpacesService } from './spaces.service';
 
 /*
- * Photos land in uploads/spaces/ relative to cwd. Uploads are served publicly, so only images are
- * kept, and the file extension comes from the image type, never from the uploaded name.
+ * Photos are kept in memory, checked, then uploaded to object storage. Only images are accepted,
+ * and the file extension comes from the image type, never from the uploaded name.
  */
-const PHOTO_TYPES: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
-const photoStorage = diskStorage({
-  destination: join(process.cwd(), 'uploads', 'spaces'),
-  filename: (_req, file, cb) => {
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${unique}${PHOTO_TYPES[file.mimetype]}`);
-  },
-});
 /*
  * Hard upload limits at twice the allowed size: a file a little too big still gets the usual
  * validation reply, a huge one is stopped before it fills memory or disk.
  */
 const MB = 1024 * 1024;
 const photoUpload = {
-  storage: photoStorage,
   limits: { fileSize: 10 * MB },
   fileFilter: (_req: unknown, file: Express.Multer.File, cb: (e: Error | null, ok: boolean) => void) =>
     PHOTO_TYPES[file.mimetype] ? cb(null, true) : cb(new BadRequestException('Photos must be JPEG, PNG or WebP images'), false),
@@ -78,15 +66,14 @@ export class SpacesController {
     @Body() dto: CreateSpaceDto,
     @CurrentUser() user: JwtPayload,
     @UploadedFiles(
-      new PhotoFilePipe({
+      new ParseFilePipe({
         validators: [new MaxFileSizeValidator({ maxSize: 5 * 1024 * 1024 })],
         fileIsRequired: false,
       }),
     )
     files?: Express.Multer.File[],
   ) {
-    const photoKeys = (files ?? []).map((f) => f.filename);
-    return this.spacesService.create(dto, user, photoKeys);
+    return this.spacesService.create(dto, user, files ?? []);
   }
 
   // GET /spaces — list caller's spaces
@@ -170,18 +157,14 @@ export class SpacesController {
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
     @UploadedFiles(
-      new PhotoFilePipe({
+      new ParseFilePipe({
         validators: [new MaxFileSizeValidator({ maxSize: 5 * 1024 * 1024 })],
         fileIsRequired: true,
       }),
     )
     files: Express.Multer.File[],
   ) {
-    return this.spacesService.addPhotos(
-      id,
-      user,
-      files.map((f) => f.filename),
-    );
+    return this.spacesService.addPhotos(id, user, files);
   }
 
   // GET /spaces/:id/photos/:photoId/presign — get a full presigned photo URL

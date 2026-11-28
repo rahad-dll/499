@@ -1,11 +1,13 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { randomUUID } from 'crypto';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { basename, parse } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,6 +17,9 @@ import { UpdateSpaceDto } from './dto/update-space.dto';
 import { EDITOR_RATE_NAME } from './rate-plan.constants';
 
 const SLOT_IMAGE_BUCKET = 'fixed-slot-image';
+// uploaded lot photos go to object storage under this prefix
+const PHOTO_PREFIX = 'space-photos/';
+export const PHOTO_TYPES: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
 
 @Injectable()
 export class SpacesService {
@@ -25,8 +30,9 @@ export class SpacesService {
 
   // ── create
 
-  async create(dto: CreateSpaceDto, user: JwtPayload, photoKeys: string[]) {
+  async create(dto: CreateSpaceDto, user: JwtPayload, files: Express.Multer.File[]) {
     const { rtsp_url, ...spaceData } = dto;
+    const photoKeys = await this.storePhotos(files);
 
     const space = await this.prisma.parking_spaces.create({
       data: {
@@ -43,7 +49,7 @@ export class SpacesService {
         data: photoKeys.map((key, i) => ({
           space_id: space.id,
           s3_key: key,
-          s3_bucket: 'local',
+          s3_bucket: this.photoBucket(),
           is_primary: i === 0,
         })),
       });
@@ -454,8 +460,9 @@ export class SpacesService {
 
   // ── photos
 
-  async addPhotos(id: string, user: JwtPayload, photoKeys: string[]) {
+  async addPhotos(id: string, user: JwtPayload, files: Express.Multer.File[]) {
     await this.assertOwnership(id, user);
+    const photoKeys = await this.storePhotos(files);
     const hasPhotos = await this.prisma.space_photos.count({
       where: { space_id: id },
     });
@@ -464,12 +471,35 @@ export class SpacesService {
       data: photoKeys.map((key, i) => ({
         space_id: id,
         s3_key: key,
-        s3_bucket: 'local',
+        s3_bucket: this.photoBucket(),
         is_primary: hasPhotos === 0 && i === 0,
       })),
     });
 
     return { added: photoKeys.length };
+  }
+
+  private photoBucket() {
+    return this.config.get<string>('STORAGE_PHOTO_BUCKET', 'parking-space-previews');
+  }
+
+  // uploads the photos and returns their storage keys
+  private async storePhotos(files: Express.Multer.File[]) {
+    if (files.length === 0) return [];
+    const s3 = this.getS3Client();
+    try {
+      return await Promise.all(
+        files.map(async (f) => {
+          const key = `${PHOTO_PREFIX}${randomUUID()}${PHOTO_TYPES[f.mimetype]}`;
+          await s3.send(
+            new PutObjectCommand({ Bucket: this.photoBucket(), Key: key, Body: f.buffer, ContentType: f.mimetype }),
+          );
+          return key;
+        }),
+      );
+    } catch {
+      throw new BadGatewayException('Could not store the photos, please try again');
+    }
   }
 
   async getPhotoPresignedUrl(
@@ -527,6 +557,12 @@ export class SpacesService {
     if (!photo) throw new NotFoundException('Photo not found');
 
     await this.prisma.space_photos.delete({ where: { id: photoId } });
+    // only uploaded photos are removed from storage; seeded previews are shared
+    if (photo.s3_bucket && photo.s3_key.startsWith(PHOTO_PREFIX)) {
+      await this.getS3Client()
+        .send(new DeleteObjectCommand({ Bucket: photo.s3_bucket, Key: photo.s3_key }))
+        .catch(() => undefined);
+    }
     return { message: 'Photo deleted' };
   }
 

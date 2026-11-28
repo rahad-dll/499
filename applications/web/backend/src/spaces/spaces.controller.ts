@@ -37,6 +37,7 @@ import { CreateSpaceDto } from './dto/create-space.dto';
 import { UpdateSpaceDto } from './dto/update-space.dto';
 import { SpacePublicDto } from './dto/space-public.dto';
 import { SpacesService } from './spaces.service';
+import { PhotoFilePipe } from './photo-file.pipe';
 
 /*
  * Photos land in uploads/spaces/ relative to cwd. Uploads are served publicly, so only images are
@@ -77,7 +78,7 @@ export class SpacesController {
     @Body() dto: CreateSpaceDto,
     @CurrentUser() user: JwtPayload,
     @UploadedFiles(
-      new ParseFilePipe({
+      new PhotoFilePipe({
         validators: [new MaxFileSizeValidator({ maxSize: 5 * 1024 * 1024 })],
         fileIsRequired: false,
       }),
@@ -169,7 +170,7 @@ export class SpacesController {
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
     @UploadedFiles(
-      new ParseFilePipe({
+      new PhotoFilePipe({
         validators: [new MaxFileSizeValidator({ maxSize: 5 * 1024 * 1024 })],
         fileIsRequired: true,
       }),

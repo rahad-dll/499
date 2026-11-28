@@ -12,6 +12,7 @@ from models.schemas import (
 )
 from predictor import predict
 from uploads import read_upload
+from workers import run_model
 
 router = APIRouter(prefix="/api/v1/inference", tags=["inference"])
 
@@ -29,7 +30,7 @@ async def predict_single(
         raise HTTPException(status_code=400, detail="file must be an image")
 
     image_bytes = await read_upload(file)
-    result = predict(image_bytes, model_name=model)
+    result = await run_model(predict, image_bytes, model_name=model)
 
     doc = {
         "slot_id":    slot_id,
@@ -84,7 +85,7 @@ async def predict_batch(
         if not f.content_type.startswith("image/"):
             raise HTTPException(status_code=400, detail=f"{f.filename} is not an image")
 
-        result = predict(await read_upload(f), model_name=model)
+        result = await run_model(predict, await read_upload(f), model_name=model)
         docs.append({
             "slot_id":    sid,
             "space_id":   space_id,

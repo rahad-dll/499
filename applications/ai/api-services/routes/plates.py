@@ -8,6 +8,7 @@ from auth.dependencies import verify_token
 from models.schemas import PlateResponse
 from predictor import read_plates
 from uploads import read_upload
+from workers import run_model
 
 router = APIRouter(prefix="/api/v1/inference", tags=["plates"])
 
@@ -23,7 +24,7 @@ async def read_plate(
     if not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="file must be an image")
 
-    plates = read_plates(await read_upload(file))
+    plates = await run_model(read_plates, await read_upload(file))
 
     doc = {
         "slot_id":    slot_id,

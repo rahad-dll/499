@@ -119,3 +119,26 @@ describe('InferenceSchedulerService.analyseCamera', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('InferenceSchedulerService.runCycle', () => {
+  const config = { get: (_k: string, d?: string) => d } as unknown as ConfigService;
+  const makePrisma = (locked: boolean) => ({
+    $transaction: jest.fn((work: (tx: unknown) => Promise<unknown>) =>
+      work({ $queryRaw: jest.fn().mockResolvedValue([{ locked }]) }),
+    ),
+    parking_spaces: { findMany: jest.fn().mockResolvedValue([]) },
+    cameras: { findMany: jest.fn().mockResolvedValue([]) },
+  });
+
+  it('runs the cycle when it gets the lock', async () => {
+    const prisma = makePrisma(true);
+    await new InferenceSchedulerService(prisma as any, config).runCycle();
+    expect(prisma.parking_spaces.findMany).toHaveBeenCalled();
+  });
+
+  it('skips the cycle when another server holds the lock', async () => {
+    const prisma = makePrisma(false);
+    await new InferenceSchedulerService(prisma as any, config).runCycle();
+    expect(prisma.parking_spaces.findMany).not.toHaveBeenCalled();
+  });
+});

@@ -24,6 +24,9 @@ import { comparePlates } from './plate-match';
 const SLOT_IMAGE_BUCKET = 'fixed-slot-image';
 const CAMERA_FRAME_FOLDER = 'camera-frames';
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+// any fixed number shared by all servers; a cycle longer than the timeout loses the lock
+const CYCLE_LOCK_ID = 499001;
+const CYCLE_LOCK_TIMEOUT_MS = 30 * 60 * 1000;
 
 type FrameSlotResult = {
   slot_id: string;
@@ -60,110 +63,131 @@ export class InferenceSchedulerService implements OnModuleInit {
       return;
     }
     this.running = true;
-    this.logger.log('Inference cycle started');
-
     try {
-      const spaces = await this.prisma.parking_spaces.findMany({
-        where: { deleted_at: null, status: 'active' },
-        include: {
-          photos: {
-            where: { s3_bucket: SLOT_IMAGE_BUCKET, deleted_at: null },
-            select: { s3_key: true },
-          },
-        },
-      });
-
-      let updated = 0;
-      const now = new Date();
-
-      for (const space of spaces) {
-        if (space.photos.length === 0) continue;
-        for (const photo of space.photos) {
-          try {
-            const slotLabel = parse(photo.s3_key).name; // e.g. "slot-1"
-
-            // Skip AI inference if slot has an active booking right now
-            const activeBooking = await this.prisma.bookings.findFirst({
-              where: {
-                space_id: space.id,
-                deleted_at: null,
-                status: { in: ['confirmed', 'pending'] },
-                scheduled_at: { lte: now },
-                hold_expires_at: { gte: now },
-                slot: { slot_label: slotLabel },
-              },
-              select: { id: true, vehicle_plate: true },
-            });
-
-            const image = await this.downloadPhoto(photo.s3_key);
-
-            if (activeBooking) {
-              this.logger.debug(`Skipping occupancy AI for ${photo.s3_key} — slot is booked`);
-              // Mark as not_available in cache; the plate is still read to see which car is there
-              const plate = this.withPlateCheck(
-                await this.readPlate(space.id, slotLabel, image, photo.s3_key),
-                activeBooking,
-              );
-              await this.prisma.parking_slots.upsert({
-                where: { space_id_slot_label: { space_id: space.id, slot_label: slotLabel } },
-                update: { occupied: true, last_updated: now, ...plate },
-                create: { space_id: space.id, slot_label: slotLabel, occupied: true, last_updated: now, ...plate },
-              });
-              updated++;
-              continue;
-            }
-
-            const result = await this.inferPhoto(space.id, photo.s3_key, image);
-            const occupied = result.status === 'not_available';
-            // an empty slot clears the last plate so a car that left is not shown
-            const plate = occupied
-              ? this.withPlateCheck(await this.readPlate(space.id, slotLabel, image, photo.s3_key), null)
-              : { plate_text: null, plate_confidence: null, plate_read_at: null, plate_check: null };
-
-            await this.prisma.parking_slots.upsert({
-              where: { space_id_slot_label: { space_id: space.id, slot_label: slotLabel } },
-              update: {
-                occupied,
-                confidence_score: result.confidence,
-                last_updated: new Date(),
-                ...plate,
-              },
-              create: {
-                space_id: space.id,
-                slot_label: slotLabel,
-                occupied,
-                confidence_score: result.confidence,
-                last_updated: new Date(),
-                ...plate,
-              },
-            });
-            updated++;
-          } catch (e) {
-            this.logger.warn(`Failed slot ${photo.s3_key}: ${e instanceof Error ? e.message : e}`);
-          }
-        }
-      }
-
-      // cameras with an uploaded picture; with the demo video on, every camera that has slots
-      const cameras = await this.prisma.cameras.findMany({
-        where: {
-          deleted_at: null,
-          space: { deleted_at: null, status: 'active' },
-          ...(this.demoVideoOn() ? { slots: { some: { deleted_at: null } } } : { frame_key: { not: null } }),
-        },
-        select: { id: true },
-      });
-      for (const camera of cameras) {
-        try {
-          updated += await this.analyseCamera(camera.id);
-        } catch (e) {
-          this.logger.warn(`Failed camera ${camera.id}: ${e instanceof Error ? e.message : e}`);
-        }
-      }
-      this.logger.log(`Inference cycle complete — ${updated} slots updated`);
+      const ran = await this.withCycleLock(() => this.cycle());
+      if (!ran) this.logger.log('Another server is running the inference cycle — skipping');
     } finally {
       this.running = false;
     }
+  }
+
+  /*
+   * Only one server runs a cycle at a time. The database lock lives as long as the transaction,
+   * and is released on its own if the server stops. Returns false when another server holds it.
+   */
+  private async withCycleLock(work: () => Promise<void>): Promise<boolean> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const [row] = await tx.$queryRaw<{ locked: boolean }[]>`
+          SELECT pg_try_advisory_xact_lock(${CYCLE_LOCK_ID}::bigint) AS locked`;
+        if (!row?.locked) return false;
+        await work();
+        return true;
+      },
+      { maxWait: 10_000, timeout: CYCLE_LOCK_TIMEOUT_MS },
+    );
+  }
+
+  private async cycle() {
+    this.logger.log('Inference cycle started');
+    const spaces = await this.prisma.parking_spaces.findMany({
+      where: { deleted_at: null, status: 'active' },
+      include: {
+        photos: {
+          where: { s3_bucket: SLOT_IMAGE_BUCKET, deleted_at: null },
+          select: { s3_key: true },
+        },
+      },
+    });
+
+    let updated = 0;
+    const now = new Date();
+
+    for (const space of spaces) {
+      if (space.photos.length === 0) continue;
+      for (const photo of space.photos) {
+        try {
+          const slotLabel = parse(photo.s3_key).name; // e.g. "slot-1"
+
+          // Skip AI inference if slot has an active booking right now
+          const activeBooking = await this.prisma.bookings.findFirst({
+            where: {
+              space_id: space.id,
+              deleted_at: null,
+              status: { in: ['confirmed', 'pending'] },
+              scheduled_at: { lte: now },
+              hold_expires_at: { gte: now },
+              slot: { slot_label: slotLabel },
+            },
+            select: { id: true, vehicle_plate: true },
+          });
+
+          const image = await this.downloadPhoto(photo.s3_key);
+
+          if (activeBooking) {
+            this.logger.debug(`Skipping occupancy AI for ${photo.s3_key} — slot is booked`);
+            // Mark as not_available in cache; the plate is still read to see which car is there
+            const plate = this.withPlateCheck(
+              await this.readPlate(space.id, slotLabel, image, photo.s3_key),
+              activeBooking,
+            );
+            await this.prisma.parking_slots.upsert({
+              where: { space_id_slot_label: { space_id: space.id, slot_label: slotLabel } },
+              update: { occupied: true, last_updated: now, ...plate },
+              create: { space_id: space.id, slot_label: slotLabel, occupied: true, last_updated: now, ...plate },
+            });
+            updated++;
+            continue;
+          }
+
+          const result = await this.inferPhoto(space.id, photo.s3_key, image);
+          const occupied = result.status === 'not_available';
+          // an empty slot clears the last plate so a car that left is not shown
+          const plate = occupied
+            ? this.withPlateCheck(await this.readPlate(space.id, slotLabel, image, photo.s3_key), null)
+            : { plate_text: null, plate_confidence: null, plate_read_at: null, plate_check: null };
+
+          await this.prisma.parking_slots.upsert({
+            where: { space_id_slot_label: { space_id: space.id, slot_label: slotLabel } },
+            update: {
+              occupied,
+              confidence_score: result.confidence,
+              last_updated: new Date(),
+              ...plate,
+            },
+            create: {
+              space_id: space.id,
+              slot_label: slotLabel,
+              occupied,
+              confidence_score: result.confidence,
+              last_updated: new Date(),
+              ...plate,
+            },
+          });
+          updated++;
+        } catch (e) {
+          this.logger.warn(`Failed slot ${photo.s3_key}: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+    }
+
+    // cameras with an uploaded picture; with the demo video on, every camera that has slots
+    const cameras = await this.prisma.cameras.findMany({
+      where: {
+        deleted_at: null,
+        space: { deleted_at: null, status: 'active' },
+        ...(this.demoVideoOn() ? { slots: { some: { deleted_at: null } } } : { frame_key: { not: null } }),
+      },
+      select: { id: true },
+    });
+    for (const camera of cameras) {
+      try {
+        updated += await this.analyseCamera(camera.id);
+      } catch (e) {
+        this.logger.warn(`Failed camera ${camera.id}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    this.logger.log(`Inference cycle complete — ${updated} slots updated`);
   }
 
   /** Saves a camera's latest picture and returns its storage key. */

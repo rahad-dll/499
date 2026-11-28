@@ -244,17 +244,22 @@ export class InferenceSchedulerService implements OnModuleInit {
 
     const now = new Date();
     let updated = 0;
+    // current bookings of every slot on this camera, in one query
+    const bookings = await this.prisma.bookings.findMany({
+      where: {
+        slot_id: { in: slots.map((s) => s.slot_id) },
+        deleted_at: null,
+        status: { in: ['confirmed', 'pending'] },
+        scheduled_at: { lte: now },
+        hold_expires_at: { gte: now },
+      },
+      select: { id: true, slot_id: true, vehicle_plate: true },
+    });
+    const bookingBySlot = new Map<string, { id: string; vehicle_plate: string | null }>();
+    for (const b of bookings) if (b.slot_id && !bookingBySlot.has(b.slot_id)) bookingBySlot.set(b.slot_id, b);
+
     for (const result of payload.slots ?? []) {
-      const booking = await this.prisma.bookings.findFirst({
-        where: {
-          slot_id: result.slot_id,
-          deleted_at: null,
-          status: { in: ['confirmed', 'pending'] },
-          scheduled_at: { lte: now },
-          hold_expires_at: { gte: now },
-        },
-        select: { id: true, vehicle_plate: true },
-      });
+      const booking = bookingBySlot.get(result.slot_id) ?? null;
 
       const label = (result.prediction?.label ?? 'unknown').toLowerCase();
       const confidence = result.prediction?.confidence ?? 0;

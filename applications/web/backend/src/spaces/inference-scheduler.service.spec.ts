@@ -39,13 +39,9 @@ describe('InferenceSchedulerService.analyseCamera', () => {
     prisma = {
       cameras: { findFirst: jest.fn().mockResolvedValue(camera) },
       bookings: {
-        findFirst: jest.fn(({ where }) =>
-          Promise.resolve(
-            where.slot_id === 'slot-a'
-              ? { id: 'b1', vehicle_plate: 'ঢাকা মেট্রো গ ২১-৮৮৪২' }
-              : null,
-          ),
-        ),
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'b1', slot_id: 'slot-a', vehicle_plate: 'ঢাকা মেট্রো গ ২১-৮৮৪২' },
+        ]),
       },
       parking_slots: { update: jest.fn().mockResolvedValue({}) },
     };

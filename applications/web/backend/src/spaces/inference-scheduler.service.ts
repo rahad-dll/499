@@ -180,13 +180,20 @@ export class InferenceSchedulerService implements OnModuleInit {
       },
       select: { id: true },
     });
-    for (const camera of cameras) {
-      try {
-        updated += await this.analyseCamera(camera.id);
-      } catch (e) {
-        this.logger.warn(`Failed camera ${camera.id}: ${e instanceof Error ? e.message : e}`);
+    // a few cameras at a time, so a slow camera does not hold up the rest
+    const limit = Math.max(1, Number(this.config.get<string>('CAMERA_CONCURRENCY', '3')) || 1);
+    let next = 0;
+    const readNext = async () => {
+      while (next < cameras.length) {
+        const camera = cameras[next++];
+        try {
+          updated += await this.analyseCamera(camera.id);
+        } catch (e) {
+          this.logger.warn(`Failed camera ${camera.id}: ${e instanceof Error ? e.message : e}`);
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, cameras.length) }, readNext));
     this.logger.log(`Inference cycle complete — ${updated} slots updated`);
   }
 

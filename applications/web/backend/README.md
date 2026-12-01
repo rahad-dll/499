@@ -2,18 +2,22 @@
 
 > **Note:** This file covers the technical stack only: setup, configuration and modules. For the system flow, from camera image to slot occupancy, plate reading and traffic, see [OVERVIEW.md](OVERVIEW.md).
 
-NestJS backend service for the CityPulse platform. It powers authentication, role-based access control, parking-space management, and database access for the web application.
+NestJS backend service for the CityPulse platform. It powers authentication, role-based access control, parking lots, cameras, bookings, payments, traffic and the link to the AI service, for the web portal and the Android app.
 
 ## Latest Updates
 
 The backend now includes:
 
-- JWT-based authentication with login, refresh, logout, and session management
+- JWT-based authentication with login, rotating refresh tokens, logout, password change and emailed reset code
 - Permission-aware guards for protected routes
-- Parking-space CRUD operations with photo uploads
-- Prisma models for geographic hierarchy and parking-domain entities
+- Parking lots, slots, cameras and vehicle rates; lot photos kept in object storage
+- Bookings: price quote, booking, check-in, extend, check-out with overstay, automatic clean-up
+- Payments: payment start, signed gateway callback, payment history
+- AI link: a scheduler reads every camera for slot occupancy, plate reading and a plate check against the booking
+- Traffic status from the Google Routes API
+- Security: rate limits, CORS allow list, security headers, upload type and size checks
+- Health check at `/health`
 - Swagger API documentation at `/docs`
-- Environment-based configuration for PostgreSQL, JWT secrets, and AI inference
 
 ## Tech Stack
 
@@ -102,6 +106,16 @@ The backend reads the following values from `.env`:
 - `JWT_EXPIRES_IN` – access token lifetime
 - `AI_INFERENCE_URL` – base URL of the AI inference service
 - `AI_API_TOKEN` – bearer token used when calling the AI service
+- `INFERENCE_INTERVAL_MS` – how often the scheduler reads the cameras
+- `CAMERA_CONCURRENCY` – cameras read at the same time (defaults to `3`)
+- `DEMO_VIDEO` – use the shared demo video for cameras without a picture (defaults to `true`)
+- `STORAGE_ENDPOINT`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY` – S3-compatible object storage
+- `STORAGE_PHOTO_BUCKET` – bucket for lot photos (defaults to `parking-space-previews`)
+- `GOOGLE_ROUTES_API_KEY`, `TRAFFIC_SLOW_RATIO`, `TRAFFIC_JAM_RATIO` – traffic status
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` – email for password reset
+- `BOOKING_JOB_INTERVAL_MS` – how often booking clean-up runs
+- `JOB_TOKEN` – secret for the booking job endpoint called by an outside scheduler
+- `PAYMENT_WEBHOOK_SECRET` – checks the payment gateway callback
 - `CORS_ORIGINS` – allowed origins for CORS
 - `PORT` – server port (defaults to `3001`)
 
@@ -120,15 +134,25 @@ npx prisma migrate deploy
 ```text
 backend/
 ├── prisma/
-│   └── schema.prisma
+│   ├── schema.prisma        # 23 tables, 18 enums
+│   └── migrations/          # 8 migrations
 ├── src/
-│   ├── auth/                # auth controllers, services, DTOs, guards
-│   ├── spaces/              # parking-space CRUD and photo handling
+│   ├── auth/                # login, tokens, roles and permissions
+│   ├── users/               # user accounts
+│   ├── profiles/            # owner, driver and authority profiles
+│   ├── admin/               # admin actions, lot approval
+│   ├── spaces/              # lots, slots, cameras, photos, AI scheduler, plate check
+│   ├── bookings/            # bookings, check-in and check-out, clean-up job
+│   ├── payments/            # payments and gateway callback
+│   ├── traffic/             # traffic status
+│   ├── mail/                # email sending
 │   ├── prisma/              # Prisma module/service
 │   ├── generated/prisma/    # generated Prisma client
 │   ├── app.module.ts
 │   └── main.ts
-├── uploads/                 # uploaded space photos
+├── test/                    # end-to-end tests
+├── docs/                    # slides, ERD, system architecture, demo videos
+├── uploads/                 # older lot photos kept on disk
 ├── .env.example
 ├── package.json
 └── tsconfig.json
@@ -140,4 +164,4 @@ CityPulse: Intelligent Parking & Traffic Control Platform
 
 ---
 
-**README Updated:** 2026-11-04
+**README Updated:** 2026-12-02

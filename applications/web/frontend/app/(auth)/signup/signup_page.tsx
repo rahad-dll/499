@@ -76,7 +76,7 @@ export default function SignupPage({
   apkCaption = "Android APK · latest build",
 }: {
   initialRole?: Role;
-  /** "Android APK · 95.2 MB · Updated 10 Nov 2026", shown under the driver download */
+  /** "Android APK · 60.7 MB · Updated 16-11-26", shown under the driver download */
   apkCaption?: string;
 }) {
   const router = useRouter();

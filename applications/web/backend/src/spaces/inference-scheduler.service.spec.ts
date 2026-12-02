@@ -39,13 +39,9 @@ describe('InferenceSchedulerService.analyseCamera', () => {
     prisma = {
       cameras: { findFirst: jest.fn().mockResolvedValue(camera) },
       bookings: {
-        findFirst: jest.fn(({ where }) =>
-          Promise.resolve(
-            where.slot_id === 'slot-a'
-              ? { id: 'b1', vehicle_plate: 'ঢাকা মেট্রো গ ২১-৮৮৪২' }
-              : null,
-          ),
-        ),
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'b1', slot_id: 'slot-a', vehicle_plate: 'ঢাকা মেট্রো গ ২১-৮৮৪২' },
+        ]),
       },
       parking_slots: { update: jest.fn().mockResolvedValue({}) },
     };
@@ -121,5 +117,59 @@ describe('InferenceSchedulerService.analyseCamera', () => {
     });
     expect(await service.analyseCamera('cam-1', Buffer.from('jpeg'))).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('InferenceSchedulerService.runCycle', () => {
+  const config = { get: (_k: string, d?: string) => d } as unknown as ConfigService;
+  const makePrisma = (locked: boolean) => ({
+    $transaction: jest.fn((work: (tx: unknown) => Promise<unknown>) =>
+      work({ $queryRaw: jest.fn().mockResolvedValue([{ locked }]) }),
+    ),
+    parking_spaces: { findMany: jest.fn().mockResolvedValue([]) },
+    cameras: { findMany: jest.fn().mockResolvedValue([]) },
+  });
+
+  it('runs the cycle when it gets the lock', async () => {
+    const prisma = makePrisma(true);
+    await new InferenceSchedulerService(prisma as any, config).runCycle();
+    expect(prisma.parking_spaces.findMany).toHaveBeenCalled();
+  });
+
+  it('skips the cycle when another server holds the lock', async () => {
+    const prisma = makePrisma(false);
+    await new InferenceSchedulerService(prisma as any, config).runCycle();
+    expect(prisma.parking_spaces.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('InferenceSchedulerService camera reads', () => {
+  it('reads at most three cameras at a time and every camera once', async () => {
+    const ids = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7'];
+    const prisma = {
+      $transaction: jest.fn((work: (tx: unknown) => Promise<unknown>) =>
+        work({ $queryRaw: jest.fn().mockResolvedValue([{ locked: true }]) }),
+      ),
+      parking_spaces: { findMany: jest.fn().mockResolvedValue([]) },
+      cameras: { findMany: jest.fn().mockResolvedValue(ids.map((id) => ({ id }))) },
+    };
+    const service = new InferenceSchedulerService(prisma as any, {
+      get: (_k: string, d?: string) => d,
+    } as unknown as ConfigService);
+    let active = 0;
+    let peak = 0;
+    const seen: string[] = [];
+    jest.spyOn(service, 'analyseCamera').mockImplementation(async (id: string) => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 10));
+      active--;
+      seen.push(id);
+      if (id === 'c2') throw new Error('camera down');
+      return 1;
+    });
+    await service.runCycle();
+    expect(peak).toBe(3);
+    expect(seen.sort()).toEqual(ids);
   });
 });

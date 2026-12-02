@@ -1,3 +1,5 @@
+import secrets
+
 from fastapi import Depends, HTTPException, Security
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
@@ -15,6 +17,7 @@ def verify_token(cred: HTTPAuthorizationCredentials = Security(bearer_scheme)) -
     The upstream service includes this token in every internal request.
     This API should not be reachable from public-facing clients.
     """
-    if cred.credentials != API_TOKEN:
+    # constant-time compare so the token cannot be guessed from response times
+    if not secrets.compare_digest(cred.credentials.encode(), API_TOKEN.encode()):
         raise HTTPException(status_code=401, detail="invalid or missing token")
     return cred.credentials

@@ -1,3 +1,6 @@
+// 23 tables, 18 enums, 33 foreign keys (4 one-to-one, 29 one-to-many)
+// On delete: Restrict 23, SetNull 10. On update: Cascade 33.
+
 generator client {
   provider     = "prisma-client"
   output       = "../src/generated/prisma"

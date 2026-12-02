@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
-from config import PLATE_PRELOAD, VIDEO_PATH
+from config import INFERENCE_BACKEND, PLATE_PRELOAD, VIDEO_PATH
 from db.mongodb import connect_db, close_db
 from predictor import load_plate_models
 from routes.frames import router as frames_router
@@ -22,6 +22,9 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     # connect on startup, disconnect on shutdown
     await connect_db()
+    if INFERENCE_BACKEND != "onnx":
+        # torchvision must be imported on the main thread before model work runs in the background
+        import torchvision
     if PLATE_PRELOAD:
         try:
             load_plate_models()

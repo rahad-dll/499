@@ -3,27 +3,36 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
+import { InferenceSchedulerService } from './../src/spaces/inference-scheduler.service';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      // the camera cycle is not part of these tests and would keep the app from closing
+      .overrideProvider(InferenceSchedulerService)
+      .useValue({})
+      .compile();
 
     app = moduleFixture.createNestApplication();
     await app.init();
   });
 
-  it('/ (GET)', () => {
+  it('/health (GET) answers without a login', () => {
     return request(app.getHttpServer())
-      .get('/')
+      .get('/health')
       .expect(200)
-      .expect('Hello World!');
+      .expect({ status: 'ok' });
   });
 
-  afterEach(async () => {
+  it('/ (GET) needs a login', () => {
+    return request(app.getHttpServer()).get('/').expect(401);
+  });
+
+  afterAll(async () => {
     await app.close();
   });
 });

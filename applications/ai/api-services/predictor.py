@@ -188,7 +188,7 @@ def load_plate_models():
         if INFERENCE_BACKEND == "onnx":
             _plate_models = {"onnx": True}
         else:
-            import plate_layers  # noqa: F401
+            import plate_layers
             from ultralytics import YOLO  # imported here so occupancy-only setups do not need it
 
             _plate_models = {

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -24,8 +25,6 @@ import {
   ApiTags,
   getSchemaPath,
 } from '@nestjs/swagger';
-import { diskStorage } from 'multer';
-import { extname, join } from 'path';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -35,16 +34,22 @@ import type { JwtPayload } from '../auth/strategies/jwt.strategy';
 import { CreateSpaceDto } from './dto/create-space.dto';
 import { UpdateSpaceDto } from './dto/update-space.dto';
 import { SpacePublicDto } from './dto/space-public.dto';
-import { SpacesService } from './spaces.service';
+import { PHOTO_TYPES, SpacesService } from './spaces.service';
 
-// photos land in uploads/spaces/ relative to cwd
-const photoStorage = diskStorage({
-  destination: join(process.cwd(), 'uploads', 'spaces'),
-  filename: (_req, file, cb) => {
-    const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    cb(null, `${unique}${extname(file.originalname)}`);
-  },
-});
+/*
+ * Photos are kept in memory, checked, then uploaded to object storage. Only images are accepted,
+ * and the file extension comes from the image type, never from the uploaded name.
+ */
+/*
+ * Hard upload limits at twice the allowed size: a file a little too big still gets the usual
+ * validation reply, a huge one is stopped before it fills memory or disk.
+ */
+const MB = 1024 * 1024;
+const photoUpload = {
+  limits: { fileSize: 10 * MB },
+  fileFilter: (_req: unknown, file: Express.Multer.File, cb: (e: Error | null, ok: boolean) => void) =>
+    PHOTO_TYPES[file.mimetype] ? cb(null, true) : cb(new BadRequestException('Photos must be JPEG, PNG or WebP images'), false),
+};
 
 @ApiTags('spaces')
 @ApiBearerAuth()
@@ -56,7 +61,7 @@ export class SpacesController {
 
   // POST /spaces  — create with optional photos
   @Post()
-  @UseInterceptors(FilesInterceptor('photos', 10, { storage: photoStorage }))
+  @UseInterceptors(FilesInterceptor('photos', 10, photoUpload))
   create(
     @Body() dto: CreateSpaceDto,
     @CurrentUser() user: JwtPayload,
@@ -68,8 +73,7 @@ export class SpacesController {
     )
     files?: Express.Multer.File[],
   ) {
-    const photoKeys = (files ?? []).map((f) => f.filename);
-    return this.spacesService.create(dto, user, photoKeys);
+    return this.spacesService.create(dto, user, files ?? []);
   }
 
   // GET /spaces — list caller's spaces
@@ -131,7 +135,7 @@ export class SpacesController {
 
   // POST /spaces/:id/infer — run AI inference on uploaded image
   @Post(':id/infer')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * MB } }))
   inferOccupancy(
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
@@ -148,7 +152,7 @@ export class SpacesController {
 
   // POST /spaces/:id/photos — add more photos later
   @Post(':id/photos')
-  @UseInterceptors(FilesInterceptor('photos', 10, { storage: photoStorage }))
+  @UseInterceptors(FilesInterceptor('photos', 10, photoUpload))
   addPhotos(
     @Param('id') id: string,
     @CurrentUser() user: JwtPayload,
@@ -160,11 +164,7 @@ export class SpacesController {
     )
     files: Express.Multer.File[],
   ) {
-    return this.spacesService.addPhotos(
-      id,
-      user,
-      files.map((f) => f.filename),
-    );
+    return this.spacesService.addPhotos(id, user, files);
   }
 
   // GET /spaces/:id/photos/:photoId/presign — get a full presigned photo URL

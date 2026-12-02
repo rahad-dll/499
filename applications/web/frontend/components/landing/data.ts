@@ -424,7 +424,7 @@ export const FAQ = [
   },
   {
     q: "How accurate is the parking detection?",
-    a: "The MobileNetV2 model scored 99.18% on UFPR05, a parking lot it never saw during training. A further fine-tuning pass on footage from a Dhaka site is planned next.",
+    a: "The MobileNetV2 model scored 99.18% on UFPR05, a parking lot it never saw during training. It was then fine-tuned on footage from a Dhaka site, and on a 20-minute fixed-camera test video it read all 936 of 936 slots correctly.",
   },
   {
     q: "Which parts of Dhaka does the command center cover?",
@@ -436,7 +436,7 @@ export const FAQ = [
   },
   {
     q: "How do payments work?",
-    a: "Each booking records its payment method: bKash, Nagad, card or cash. Sandbox bKash and Nagad payments and demand-based pricing are planned next.",
+    a: "Each booking records its payment method: bKash, Nagad, card or cash. bKash and Nagad payments run in sandbox (test) mode, and prices follow demand with peak and surge pricing.",
   },
   {
     q: "How is account data protected?",

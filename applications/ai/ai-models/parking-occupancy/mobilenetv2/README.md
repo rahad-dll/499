@@ -119,7 +119,7 @@ The inference service uses `phase2_weights.pth`.
 
 ## Local Fine-Tuning
 
-Prova et al. (NSU 2022) showed that a model trained only on international data transfers to Bangladeshi footage at 86–90% accuracy with no local training. Phase 2 already exceeds that on the international benchmark. Once local footage is collected and annotated, a third fine-tuning pass on the combined dataset is expected to close the remaining distribution gap for Dhaka conditions.
+Prova et al. (NSU 2022) reach 86–90% with mAlexNet trained and tested on their own Dhaka CCTV footage. Once local footage is collected and annotated, a third fine-tuning pass on the combined dataset is expected to close the remaining distribution gap for Dhaka conditions.
 
 ---
 

@@ -55,6 +55,8 @@ INFERENCE_BACKEND = os.getenv("INFERENCE_BACKEND", "torch").strip().lower()
 # demo camera video shared by every camera, and when its clock started (position = now - start, looped)
 VIDEO_PATH = os.getenv("VIDEO_PATH", "").strip() or str(BASE_DIR / "videos" / "parking-demo.mp4")
 VIDEO_CLOCK_START = os.getenv("VIDEO_CLOCK_START", "2026-01-01T00:00:00Z").strip()
+# largest image upload accepted, in MB
+MAX_UPLOAD_BYTES = int(float(os.getenv("MAX_UPLOAD_MB", 15)) * 1024 * 1024)
 # load plate models at startup
 PLATE_PRELOAD = os.getenv("PLATE_PRELOAD", "false").strip().lower() == "true"
 

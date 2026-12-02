@@ -80,6 +80,7 @@ project-499/
 | Slot occupancy | MobileNetV2 | 936/936 slot reads right on a 20-minute fixed-camera test video |
 | Plate detection | YOLO26n | mAP50 0.981 |
 | Plate reading | YOLO26s with a plate layout head | 86.5% plates fully right, character error rate 3.70% |
+| Vehicle type | YOLO26n, plate + 6 vehicle classes | mAP50 0.980 on plates; trained, not deployed |
 
 - Runs on PyTorch or, with `INFERENCE_BACKEND=onnx`, on onnxruntime.
 - Reads uploaded camera pictures, or a shared demo video for every camera; a live view page draws the results on the video.
@@ -90,8 +91,9 @@ project-499/
 - Plate check in Bangla or English: match, mismatch, no booking, or unknown (a one-character misread never gives mismatch).
 - Bookings (quote, check-in, extend, check-out, automatic clean-up), test payment gateway, accounts with password reset.
 - Security: rate limits, CORS allow list, security headers, 15-minute access tokens with rotating refresh tokens.
+- Lot photos in object storage; camera reading runs on one server at a time; health check at `/health`.
 
-**Docs:** [backend + AI slides](applications/web/backend/docs/backend-ai-progress-slides.pdf) · [AI models slides](applications/web/backend/docs/plate-model-novelty-slides.pdf)
+**Docs:** [backend + AI slides](applications/web/backend/docs/backend-ai-progress-slides.pdf) · [AI models slides](applications/web/backend/docs/plate-model-novelty-slides.pdf) · [backend + AI demo slides](applications/web/backend/docs/backend-ai-demo-slides.pdf)
 
 ---
 
@@ -147,7 +149,7 @@ project-499/
 
 ## Deliverables
 
-**CSE499B** — [Review report](others/CSE499B-review-report.pdf) · [Review presentation](others/CSE499B-project-review-presentation.pptx)
+**CSE499B** — [Review report](others/CSE499B-review-report.pdf) · [Review presentation](others/CSE499B-project-review-presentation.pptx) · [Weekly updates](others/weekly-update) ([1](others/weekly-update/update-1.pdf) · [2](others/weekly-update/update-2.pdf) · [3](others/weekly-update/update-3.pdf) · [4](others/weekly-update/update-4.pdf) · [5](others/weekly-update/update-5.pdf)) · [Demo video](others/citypulse-1min-demo.mp4)
 
 **CSE499A** — [Proposal report](others/499A/CSE499A-project-proposal-report.pdf) · [Final report](others/499A/CSE499A-project-final-report.pdf) · [Final presentation](others/499A/CSE499A-project-final-presentation.pptx) · [Demo video](others/499A/demo-1min.mp4) · [All CSE499A files](others/499A)
 
@@ -195,4 +197,4 @@ project-499/
 
 ---
 
-**README Updated:** 2026-11-04
+**README Updated:** 2026-12-02

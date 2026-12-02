@@ -8,7 +8,7 @@ import { formatBytes } from "@/lib/media/photos";
  * themselves: the latest APK's size and the date it was last updated on
  * GitHub. Used by the static 3D city page, which can't render server data.
  *
- * { available: true, size: "95.2 MB", updated: "10 Nov 2026", updatedAt, href }
+ * { available: true, size: "60.7 MB", updated: "16-11-26", updatedAt, href }
  * { available: false } when GitHub can't be reached.
  */
 export async function GET() {

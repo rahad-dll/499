@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 /** The driver app download; /download/apk always serves the newest APK on GitHub. */
 export const DOWNLOAD_APP_HREF = "/download/apk";
 
-/** "Android APK · 95.2 MB · Updated 10 Nov 2026" (parts GitHub couldn't give are left out). */
+/** "Android APK · 60.7 MB · Updated 16-11-26" (parts GitHub couldn't give are left out). */
 export function apkCaption(apk: LatestApk | null): string {
   const parts = ["Android APK"];
   if (apk?.size) parts.push(formatBytes(apk.size));

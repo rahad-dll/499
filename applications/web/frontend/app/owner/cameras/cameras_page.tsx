@@ -10,12 +10,15 @@ import {
   Pencil,
   Plus,
   ScanEye,
+  ScanLine,
   Video,
   Wifi,
   WifiOff,
   X,
 } from "lucide-react";
 import { InfoTip } from "@/components/InfoTip";
+import { CameraFeed } from "@/components/portal/CameraFeed";
+import { LiveSlotView } from "@/components/portal/LiveSlotView";
 import { OwnerShell } from "@/components/portal/OwnerShell";
 import { CardGridSkeleton } from "@/components/portal/PageSkeleton";
 import { CameraStatusBadge, SlotGrid, SlotLegend } from "@/components/portal/owner-widgets";
@@ -67,6 +70,8 @@ export default function CamerasPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [checks, setChecks] = useState<Record<string, AiCheck>>({});
+  const [liveView, setLiveView] = useState<{ spaceId: string; cameraId: string } | null>(null);
+  const liveViewRef = useRef<HTMLDivElement>(null);
   const objectUrls = useRef<string[]>([]);
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
 
@@ -76,6 +81,15 @@ export default function CamerasPage() {
   }, []);
 
   const cameras = spaces.flatMap((space) => (space.cameras ?? []).map((camera) => ({ camera, space })));
+  const liveTarget = liveView
+    ? cameras.find(({ camera, space }) => camera.id === liveView.cameraId && space.id === liveView.spaceId)
+    : undefined;
+
+  function openLiveView(spaceId: string, cameraId: string) {
+    setLiveView({ spaceId, cameraId });
+    // after it renders, bring it into view
+    requestAnimationFrame(() => liveViewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }
   const online = cameras.filter(({ camera }) => camera.status === "active").length;
   const lotsWithoutCamera = spaces.filter((space) => (space.cameras ?? []).length === 0);
 
@@ -232,9 +246,21 @@ export default function CamerasPage() {
         </div>
       </div>
 
+      {liveTarget && (
+        <div ref={liveViewRef} className="mt-5 scroll-mt-20">
+          <LiveSlotView
+            spaceId={liveTarget.space.id}
+            spaceName={liveTarget.space.name}
+            cameraId={liveTarget.camera.id}
+            onClose={() => setLiveView(null)}
+          />
+        </div>
+      )}
+
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-muted-foreground">
-          Browsers can’t play RTSP directly — each tile shows the AI’s live slot readings instead.
+          Each tile shows the camera’s live view with the AI’s slot readings on top. Open
+          “Live slot view” to see every slot and the number plate of each parked car.
         </p>
         <SlotLegend />
       </div>
@@ -277,7 +303,7 @@ export default function CamerasPage() {
             const check = checks[camera.id];
             return (
               <div key={camera.id} className="overflow-hidden rounded-2xl border border-border bg-card">
-                <div className="relative flex h-48 items-center justify-center overflow-hidden bg-[linear-gradient(160deg,#0b1322_0%,#101b31_100%)]">
+                <div className="relative aspect-video overflow-hidden bg-[linear-gradient(160deg,#0b1322_0%,#101b31_100%)]">
                   {check ? (
                     <>
                       {/* eslint-disable-next-line @next/next/no-img-element -- local object URL preview */}
@@ -297,17 +323,19 @@ export default function CamerasPage() {
                       </div>
                     </>
                   ) : (
-                    <div className="px-4 text-center">
-                      <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wider text-white">
-                        <span className={cn("size-1.5 rounded-full", live && !live.is_stale ? "bg-emerald-400 shadow-[0_0_6px_#34d399]" : "bg-amber-400")} />
-                        {live ? (live.is_stale ? "Stale AI data" : "Live AI") : "No AI data"}
-                      </span>
-                      {live ? (
-                        <SlotGrid slots={live.slot_statuses} className="justify-center [&>span]:bg-white/10 [&>span]:text-white" />
-                      ) : (
-                        <p className="text-xs text-slate-400">Slot readings appear once the lot is active.</p>
-                      )}
-                    </div>
+                    <CameraFeed label={camera.label || space.name} className="absolute inset-0">
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/45 to-transparent px-3 pb-3 pt-10">
+                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-white">
+                          <span className={cn("size-1.5 rounded-full", live && !live.is_stale ? "bg-emerald-400 shadow-[0_0_6px_#34d399]" : "bg-amber-400")} />
+                          {live ? (live.is_stale ? "Stale AI data" : "Live AI") : "No AI data"}
+                        </span>
+                        {live ? (
+                          <SlotGrid slots={live.slot_statuses} className="mt-1.5 [&>span]:h-7 [&>span]:bg-black/50 [&>span]:text-white [&>span]:backdrop-blur-sm" />
+                        ) : (
+                          <p className="mt-1 text-xs text-white/75">Slot readings appear once the lot is active.</p>
+                        )}
+                      </div>
+                    </CameraFeed>
                   )}
                 </div>
 
@@ -347,6 +375,18 @@ export default function CamerasPage() {
                     <Button variant="outline" size="sm" onClick={() => openForm(space.id, camera.rtsp_url)}>
                       <Pencil className="size-3.5" />
                       Edit stream
+                    </Button>
+                    <Button
+                      variant={liveView?.cameraId === camera.id ? "secondary" : "outline"}
+                      size="sm"
+                      className="col-span-2"
+                      aria-pressed={liveView?.cameraId === camera.id}
+                      onClick={() =>
+                        liveView?.cameraId === camera.id ? setLiveView(null) : openLiveView(space.id, camera.id)
+                      }
+                    >
+                      <ScanLine className="size-4" />
+                      {liveView?.cameraId === camera.id ? "Hide live slot view" : "Live slot view"}
                     </Button>
                   </div>
                 </div>

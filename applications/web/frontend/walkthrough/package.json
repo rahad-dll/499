@@ -1,0 +1,14 @@
+{
+  "name": "citypulse-walkthrough",
+  "private": true,
+  "type": "module",
+  "description": "Records top-to-bottom videos of every CityPulse page, including sign-up and sign-in.",
+  "scripts": {
+    "record": "node record.mjs",
+    "record:public": "node record.mjs --public-only"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.2.0",
+    "playwright-core": "^1.48.0"
+  }
+}

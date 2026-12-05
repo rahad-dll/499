@@ -1,0 +1,30 @@
+# Each path is a camera. ffmpeg loops the demo video into it and the server publishes it as HLS
+# at /<path>/index.m3u8. For a real camera, replace runOnInit with: source: rtsp://<camera address>
+
+logLevel: info
+
+rtsp: yes
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+
+hls: yes
+hlsAddress: :10000
+hlsAlwaysRemux: yes
+hlsVariant: mpegts
+hlsAllowOrigins: ['*']
+
+rtmp: no
+webrtc: no
+srt: no
+api: no
+metrics: no
+pprof: no
+playback: no
+
+paths:
+  cam1:
+    runOnInit: ffmpeg -re -stream_loop -1 -i /videos/parking-demo.mp4 -c copy -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH
+    runOnInitRestart: yes
+  cam2:
+    runOnInit: ffmpeg -re -stream_loop -1 -ss 600 -i /videos/parking-demo.mp4 -c copy -f rtsp -rtsp_transport tcp rtsp://127.0.0.1:$RTSP_PORT/$MTX_PATH
+    runOnInitRestart: yes

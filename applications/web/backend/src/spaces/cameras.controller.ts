@@ -1,5 +1,7 @@
 import {
   HttpCode,
+  MessageEvent,
+  Sse,
   Body,
   Controller,
   Get,
@@ -15,6 +17,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Observable } from 'rxjs';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -22,13 +25,17 @@ import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
 import { CreateCameraDto, LiveReadDto, UpdateCameraDto } from './dto/camera.dto';
 import { CamerasService } from './cameras.service';
+import { LiveHubService } from './live-hub.service';
 
 @ApiTags('cameras')
 @ApiBearerAuth()
 @Controller('spaces/:spaceId/cameras')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class CamerasController {
-  constructor(private camerasService: CamerasService) { }
+  constructor(
+    private camerasService: CamerasService,
+    private liveHub: LiveHubService,
+  ) { }
 
   // POST /spaces/:spaceId/cameras — add one camera with its slots
   @Post()
@@ -76,6 +83,16 @@ export class CamerasController {
     @CurrentUser() user: JwtPayload,
   ) {
     return this.camerasService.uploadFrame(spaceId, cameraId, file, user);
+  }
+
+  // GET /spaces/:spaceId/cameras/live — live results of every camera of the lot, pushed as server-sent events
+  @Sse('live')
+  async watchLive(
+    @Param('spaceId', ParseUUIDPipe) spaceId: string,
+    @CurrentUser() user: JwtPayload,
+  ): Promise<Observable<MessageEvent>> {
+    await this.camerasService.assertCanWatch(spaceId, user);
+    return this.liveHub.watch(spaceId);
   }
 
   // POST /spaces/:spaceId/cameras/:cameraId/live — read the camera now, next to what is saved; nothing is saved

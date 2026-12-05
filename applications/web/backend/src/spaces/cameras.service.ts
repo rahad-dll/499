@@ -40,6 +40,11 @@ export class CamerasService {
   // ── PUT /spaces/:spaceId/cameras/:cameraId/frame
   // Saves the camera's latest picture and reads its slots right away; the scheduler reads it again later.
 
+  // checks the user may watch the lot live
+  async assertCanWatch(spaceId: string, user: JwtPayload) {
+    await this.getManagedSpace(spaceId, user);
+  }
+
   // reads one camera now for the live view, next to what is saved; nothing is saved
   async readLive(spaceId: string, cameraId: string, atS: number | undefined, user: JwtPayload) {
     await this.getManagedSpace(spaceId, user);

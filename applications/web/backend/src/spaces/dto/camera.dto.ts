@@ -49,7 +49,7 @@ export class CreateCameraDto {
   @IsEnum(CameraSource)
   source_type: CameraSource;
 
-  @ApiPropertyOptional({ example: 'rtsp://192.168.1.100:554/stream1', description: 'Required for rtsp cameras' })
+  @ApiPropertyOptional({ example: 'rtsp://192.168.1.100:554/stream1', description: 'Required for stream cameras: rtsp:// or an https:// HLS address' })
   @IsOptional() @IsString() @MaxLength(500)
   rtsp_url?: string | null;
 
@@ -69,3 +69,9 @@ export class CreateCameraDto {
 // Every field is optional. Slots are matched by label within this camera:
 // a known label is updated, a new label is added, slots left out are not changed.
 export class UpdateCameraDto extends PartialType(CreateCameraDto) {}
+
+// Live read of one camera; at_s picks the moment of the demo video
+export class LiveReadDto {
+  @ApiPropertyOptional({ example: 42.5, description: 'seconds into the demo video; empty = now' })
+  @IsOptional() @IsNumber() @Min(0) at_s?: number;
+}

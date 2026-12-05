@@ -1,5 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import { InferenceSchedulerService } from './inference-scheduler.service';
+import { InferenceSchedulerService, combineReads } from './inference-scheduler.service';
 
 describe('InferenceSchedulerService.analyseCamera', () => {
   const camera = {
@@ -171,5 +171,130 @@ describe('InferenceSchedulerService camera reads', () => {
     await service.runCycle();
     expect(peak).toBe(3);
     expect(seen.sort()).toEqual(ids);
+  });
+});
+
+describe('InferenceSchedulerService stream cameras', () => {
+  it('reads a stream camera through the stream route and saves its slots', async () => {
+    const prisma = {
+      cameras: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'cam-1',
+          space_id: 'space-1',
+          frame_key: null,
+          source_type: 'rtsp',
+          rtsp_url: 'https://media.example/cam1/index.m3u8',
+          slots: [{ id: 'slot-a', bbox: { x1: 0.1, y1: 0.5, x2: 0.2, y2: 0.7 } }],
+        }),
+      },
+      bookings: { findMany: jest.fn().mockResolvedValue([]) },
+      parking_slots: { update: jest.fn().mockResolvedValue({}) },
+    };
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({ slots: [{ slot_id: 'slot-a', prediction: { label: 'empty', confidence: 0.97 }, plates: [] }] }),
+    });
+    global.fetch = fetchMock;
+    const service = new InferenceSchedulerService(prisma as any, {
+      get: (_k: string, d?: string) => d,
+    } as unknown as ConfigService);
+
+    expect(await service.analyseCamera('cam-1')).toBe(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/api/v1/inference/stream-frame');
+    expect(JSON.parse(init.body as string).stream_url).toBe('https://media.example/cam1/index.m3u8');
+    expect(prisma.parking_slots.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'slot-a' }, data: expect.objectContaining({ occupied: false }) }),
+    );
+  });
+});
+
+describe('combineReads', () => {
+  const read = (label: string, confidence: number, plate?: string) => ({
+    slot_id: 's1',
+    prediction: { label, confidence },
+    plates: plate ? [{ text_en: plate, confidence: 0.9 }] : [],
+  });
+
+  it('keeps the label most reads agree on, with their average confidence', () => {
+    const [r] = combineReads([[read('occupied', 0.93)], [read('empty', 0.99)], [read('empty', 0.95)]]);
+    expect(r.prediction).toEqual({ label: 'empty', confidence: 0.97 });
+    expect(r.plates).toEqual([]);
+  });
+
+  it('keeps the plate read most often, the longest one on a tie', () => {
+    const most = combineReads([
+      [read('occupied', 1, 'Dhaka Metro 21-8842')],
+      [read('occupied', 1, 'Dhaka Metro Kha 21-8842')],
+      [read('occupied', 1, 'Dhaka Metro Kha 21-8842')],
+    ]);
+    expect(most[0].plates?.[0].text_en).toBe('Dhaka Metro Kha 21-8842');
+    const tie = combineReads([[read('occupied', 1, 'Dhaka Metro 21-8842')], [read('occupied', 1, 'Dhaka Metro Kha 21-8842')]]);
+    expect(tie[0].plates?.[0].text_en).toBe('Dhaka Metro Kha 21-8842');
+  });
+});
+
+describe('InferenceSchedulerService.readLive', () => {
+  it('combines recent live reads, compares them with what is saved and saves nothing', async () => {
+    const prisma = {
+      cameras: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'cam-1',
+          space_id: 'space-1',
+          frame_key: null,
+          source_type: 'rtsp',
+          rtsp_url: 'https://media.example/cam1/index.m3u8',
+          slots: [
+            { id: 'slot-a', slot_label: 'A1', bbox: { x1: 0.1, y1: 0.5, x2: 0.2, y2: 0.7 }, occupied: true, plate_text: 'Dhaka Metro Kha 21-8842', plate_check: 'no_booking', last_updated: new Date() },
+            { id: 'slot-b', slot_label: 'A2', bbox: { x1: 0.3, y1: 0.5, x2: 0.4, y2: 0.7 }, occupied: false, plate_text: null, plate_check: null, last_updated: new Date() },
+          ],
+        }),
+      },
+      bookings: { findMany: jest.fn().mockResolvedValue([]) },
+      parking_slots: { update: jest.fn() },
+    };
+    const reads = [
+      [{ slot_id: 'slot-a', prediction: { label: 'occupied', confidence: 1 }, plates: [{ text_en: 'Dhaka Metro 21-8842' }] },
+       { slot_id: 'slot-b', prediction: { label: 'occupied', confidence: 0.99 }, plates: [{ text_en: 'Dhaka Metro Ga 33-1576' }] }],
+      [{ slot_id: 'slot-a', prediction: { label: 'occupied', confidence: 1 }, plates: [{ text_en: 'Dhaka Metro Kha 21-8842' }] },
+       { slot_id: 'slot-b', prediction: { label: 'occupied', confidence: 0.98 }, plates: [{ text_en: 'Dhaka Metro Ga 33-1576' }] }],
+    ];
+    let call = 0;
+    global.fetch = jest.fn().mockImplementation(() =>
+      Promise.resolve({ ok: true, json: () => Promise.resolve({ slots: reads[call++] }) }),
+    );
+    const service = new InferenceSchedulerService(prisma as any, {
+      get: (_k: string, d?: string) => d,
+    } as unknown as ConfigService);
+
+    await service.readLive('cam-1');
+    const live = await service.readLive('cam-1');
+
+    expect(live).toMatchObject({ source: 'stream', reads: 2 });
+    const [a, b] = live!.slots;
+    expect(a).toMatchObject({ slot_label: 'A1', live: { occupied: true, plate_text: 'Dhaka Metro Kha 21-8842' }, differs: false });
+    expect(b).toMatchObject({ slot_label: 'A2', live: { occupied: true }, saved: { occupied: false }, differs: true });
+    expect(prisma.parking_slots.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('InferenceSchedulerService.readLive plates', () => {
+  it('does not count one missing letter as a difference, but a different car as one', async () => {
+    const saved = (plate: string) => ({
+      id: 'slot-a', slot_label: 'A1', bbox: { x1: 0.1, y1: 0.5, x2: 0.2, y2: 0.7 },
+      occupied: true, plate_text: plate, plate_check: 'no_booking', last_updated: new Date(),
+    });
+    const run = async (savedPlate: string, livePlate: string) => {
+      const prisma = {
+        cameras: { findFirst: jest.fn().mockResolvedValue({ id: 'cam-1', space_id: 'space-1', frame_key: null, source_type: 'rtsp', rtsp_url: 'https://media.example/cam1/index.m3u8', slots: [saved(savedPlate)] }) },
+        bookings: { findMany: jest.fn().mockResolvedValue([]) },
+      };
+      global.fetch = jest.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve({ slots: [{ slot_id: 'slot-a', prediction: { label: 'occupied', confidence: 1 }, plates: [{ text_en: livePlate }] }] }) });
+      const service = new InferenceSchedulerService(prisma as any, { get: (_k: string, d?: string) => d } as unknown as ConfigService);
+      return (await service.readLive('cam-1'))!.slots[0].differs;
+    };
+    expect(await run('Dhaka Metro Kha 21-8842', 'Dhaka Metro 21-8842')).toBe(false);
+    expect(await run('Dhaka Metro Kha 21-8842', 'Dhaka Metro Ga 33-1576')).toBe(true);
   });
 });

@@ -8,6 +8,7 @@ without changing anything else.
 
 import threading
 import time
+from collections import deque
 from urllib.parse import urlparse
 
 import cv2
@@ -17,8 +18,9 @@ import video_source
 from config import DEMO_STREAMS, STREAM_HOSTS
 
 STALE_S = 10        # a live frame older than this counts as no picture
-FIRST_FRAME_S = 15  # how long a new stream may take to give its first frame
+FIRST_FRAME_S = 20  # how long a new stream may take to give its first live frame
 RECONNECT_S = 5     # wait before opening a dropped stream again
+LIVE_WINDOW = 5     # frames that must arrive at the stream's pace before it counts as live
 
 
 class DemoStream:
@@ -47,12 +49,22 @@ class LiveStream:
     def _run(self):
         while True:
             cap = cv2.VideoCapture(self.url)
+            # a stream opens with a few seconds of buffered video that arrives at once; frames
+            # count as live once the last few came at the stream's own pace
+            interval = 1 / (cap.get(cv2.CAP_PROP_FPS) or 25)
+            recent = deque(maxlen=LIVE_WINDOW + 1)
+            live = False
             while cap.isOpened():
                 ok, frame = cap.read()
                 if not ok:
                     break
+                now = time.time()
+                recent.append(now)
+                live = live or (len(recent) > LIVE_WINDOW and now - recent[0] > 0.8 * LIVE_WINDOW * interval)
+                if not live:
+                    continue
                 with self._lock:
-                    self._frame, self._at = frame, time.time()
+                    self._frame, self._at = frame, now
                 self._first.set()
             cap.release()
             time.sleep(RECONNECT_S)

@@ -14,7 +14,7 @@
     "build:citypulse": "npm --prefix \"../../../F_B_Landing page\" run build:citypulse",
     "start": "next start",
     "lint": "eslint",
-    "test:unit": "node --experimental-strip-types --test --experimental-test-coverage components/landing/city3d.test.ts lib/api/client.test.ts lib/api/query-store.test.ts lib/auth/access.test.ts lib/auth/tokens.test.ts lib/auth/destination.test.ts lib/auth/phone.test.ts lib/format/datetime.test.ts lib/insights/metrics.test.ts lib/media/photos.test.ts lib/driver-app/apk.test.ts lib/profiles/normalize.test.ts lib/spaces/layout.test.ts lib/spaces/live-view.test.ts",
+    "test:unit": "node --experimental-strip-types --test --experimental-test-coverage components/landing/city3d.test.ts lib/api/client.test.ts lib/api/query-store.test.ts lib/auth/access.test.ts lib/auth/tokens.test.ts lib/auth/destination.test.ts lib/auth/phone.test.ts lib/format/datetime.test.ts lib/insights/metrics.test.ts lib/media/photos.test.ts lib/driver-app/apk.test.ts lib/profiles/normalize.test.ts lib/spaces/layout.test.ts lib/spaces/live-view.test.ts lib/spaces/sse.test.ts",
     "seed:demo-lots": "node --env-file=.env.local scripts/seed-demo-lots.mjs"
   },
   "dependencies": {

@@ -165,8 +165,41 @@ export interface CameraDetail {
   status: CameraStatus;
   /** null when the camera has an uploaded picture or the server's demo video is off */
   video?: CameraVideo | null;
+  /** live stream (HLS) for the player; null without one */
+  playback_url?: string | null;
   frame_uploaded_at?: string | null;
   slots: CameraSlot[];
+}
+
+/** A slot's live state next to its saved state. */
+export interface LiveSlotRead {
+  slot_id: string;
+  slot_label: string | null;
+  live: {
+    occupied: boolean;
+    confidence: number;
+    plate_text: string | null;
+    plate_text_bn: string | null;
+    plate_check: PlateCheck | null;
+  };
+  saved: {
+    occupied: boolean;
+    plate_text: string | null;
+    plate_check: PlateCheck | null;
+    last_updated: string | null;
+  };
+  /** true when live and saved disagree */
+  differs: boolean;
+}
+
+/** A live read of one camera. */
+export interface LiveCameraRead {
+  camera_id: string;
+  source: "stream" | "video" | "picture" | null;
+  /** number of reads combined */
+  reads: number;
+  read_at: string;
+  slots: LiveSlotRead[];
 }
 
 /** The lot's hourly rate for one vehicle type (paisa). */

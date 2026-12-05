@@ -173,3 +173,39 @@ describe('InferenceSchedulerService camera reads', () => {
     expect(seen.sort()).toEqual(ids);
   });
 });
+
+describe('InferenceSchedulerService stream cameras', () => {
+  it('reads a stream camera through the stream route and saves its slots', async () => {
+    const prisma = {
+      cameras: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'cam-1',
+          space_id: 'space-1',
+          frame_key: null,
+          source_type: 'rtsp',
+          rtsp_url: 'https://media.example/cam1/index.m3u8',
+          slots: [{ id: 'slot-a', bbox: { x1: 0.1, y1: 0.5, x2: 0.2, y2: 0.7 } }],
+        }),
+      },
+      bookings: { findMany: jest.fn().mockResolvedValue([]) },
+      parking_slots: { update: jest.fn().mockResolvedValue({}) },
+    };
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({ slots: [{ slot_id: 'slot-a', prediction: { label: 'empty', confidence: 0.97 }, plates: [] }] }),
+    });
+    global.fetch = fetchMock;
+    const service = new InferenceSchedulerService(prisma as any, {
+      get: (_k: string, d?: string) => d,
+    } as unknown as ConfigService);
+
+    expect(await service.analyseCamera('cam-1')).toBe(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/api/v1/inference/stream-frame');
+    expect(JSON.parse(init.body as string).stream_url).toBe('https://media.example/cam1/index.m3u8');
+    expect(prisma.parking_slots.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'slot-a' }, data: expect.objectContaining({ occupied: false }) }),
+    );
+  });
+});

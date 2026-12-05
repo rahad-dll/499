@@ -362,8 +362,10 @@ export class CamerasService {
       media_type: camera.media_type,
       media_size: camera.media_size,
       frame_uploaded_at: camera.frame_uploaded_at,
-      // what the AI reads for this camera: play it at (now - clock_start) mod duration_s
-      video: camera.frame_key ? null : demoVideo,
+      // live stream the browser can play (HLS); empty for a camera without one
+      playback_url: camera.source_type === 'rtsp' && /^https?:\/\//i.test(camera.rtsp_url ?? '') ? camera.rtsp_url : null,
+      // what the AI reads for a camera without a stream or picture: play it at (now - clock_start) mod duration_s
+      video: camera.frame_key || (camera.source_type === 'rtsp' && camera.rtsp_url) ? null : demoVideo,
       last_heartbeat: camera.last_heartbeat,
       created_at: camera.created_at,
       updated_at: camera.updated_at,
@@ -426,8 +428,9 @@ export class CamerasService {
   }
 
   private validateCamera(dto: { source_type: CameraSource; rtsp_url?: string | null }) {
-    if (dto.source_type === CameraSource.rtsp && !/^rtsps?:\/\/\S+$/i.test(dto.rtsp_url?.trim() ?? '')) {
-      throw new BadRequestException('An RTSP camera needs an rtsp:// URL.');
+    // a stream camera: its own rtsp:// address, or the HLS address a media server publishes it at
+    if (dto.source_type === CameraSource.rtsp && !/^(rtsps?|https?):\/\/\S+$/i.test(dto.rtsp_url?.trim() ?? '')) {
+      throw new BadRequestException('A stream camera needs an rtsp:// or https:// stream address.');
     }
   }
 

@@ -176,7 +176,9 @@ export class InferenceSchedulerService implements OnModuleInit {
       where: {
         deleted_at: null,
         space: { deleted_at: null, status: 'active' },
-        ...(this.demoVideoOn() ? { slots: { some: { deleted_at: null } } } : { frame_key: { not: null } }),
+        ...(this.demoVideoOn()
+          ? { slots: { some: { deleted_at: null } } }
+          : { OR: [{ frame_key: { not: null } }, { rtsp_url: { not: null } }] }),
       },
       select: { id: true },
     });
@@ -236,17 +238,19 @@ export class InferenceSchedulerService implements OnModuleInit {
   }
 
   /**
-   * Reads a camera: its latest uploaded picture, or with no picture the shared demo video at the
-   * current moment. Saves occupancy of each slot and the plate of each occupied slot. Returns the
-   * number of slots updated.
+   * Reads a camera: a just-uploaded picture, else its live stream, else its latest uploaded picture,
+   * else the shared demo video at the current moment. Saves occupancy of each slot and the plate of
+   * each occupied slot. Returns the number of slots updated.
    */
   async analyseCamera(cameraId: string, image?: Buffer): Promise<number> {
     const camera = await this.prisma.cameras.findFirst({
       where: { id: cameraId, deleted_at: null },
       include: { slots: { where: { deleted_at: null }, select: { id: true, bbox: true } } },
     });
-    const useVideo = !!camera && !camera.frame_key && !image && this.demoVideoOn();
-    if (!camera || (!camera.frame_key && !useVideo)) return 0;
+    const streamUrl = camera?.source_type === 'rtsp' && camera.rtsp_url ? camera.rtsp_url : null;
+    const useStream = !!camera && !image && !!streamUrl;
+    const useVideo = !!camera && !image && !streamUrl && !camera.frame_key && this.demoVideoOn();
+    if (!camera || (!image && !useStream && !camera.frame_key && !useVideo)) return 0;
 
     const slots = camera.slots.flatMap((slot) => {
       const b = slot.bbox as { x1?: number; y1?: number; x2?: number; y2?: number } | null;
@@ -256,7 +260,14 @@ export class InferenceSchedulerService implements OnModuleInit {
     if (!slots.length) return 0;
 
     let payload: { slots?: FrameSlotResult[] };
-    if (useVideo) {
+    if (useStream) {
+      payload = (await this.postJsonToAi('/api/v1/inference/stream-frame', {
+        space_id: camera.space_id,
+        camera_id: camera.id,
+        stream_url: streamUrl,
+        slots,
+      })) as { slots?: FrameSlotResult[] };
+    } else if (useVideo) {
       payload = (await this.postJsonToAi('/api/v1/inference/video-frame', {
         space_id: camera.space_id,
         camera_id: camera.id,

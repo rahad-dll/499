@@ -49,7 +49,7 @@ export class CreateCameraDto {
   @IsEnum(CameraSource)
   source_type: CameraSource;
 
-  @ApiPropertyOptional({ example: 'rtsp://192.168.1.100:554/stream1', description: 'Required for rtsp cameras' })
+  @ApiPropertyOptional({ example: 'rtsp://192.168.1.100:554/stream1', description: 'Required for stream cameras: rtsp:// or an https:// HLS address' })
   @IsOptional() @IsString() @MaxLength(500)
   rtsp_url?: string | null;
 

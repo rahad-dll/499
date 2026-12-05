@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Injectable,
@@ -38,6 +39,21 @@ export class CamerasService {
 
   // ── PUT /spaces/:spaceId/cameras/:cameraId/frame
   // Saves the camera's latest picture and reads its slots right away; the scheduler reads it again later.
+
+  // reads one camera now for the live view, next to what is saved; nothing is saved
+  async readLive(spaceId: string, cameraId: string, atS: number | undefined, user: JwtPayload) {
+    await this.getManagedSpace(spaceId, user);
+    const camera = await this.prisma.cameras.findFirst({
+      where: { id: cameraId, space_id: spaceId, deleted_at: null },
+      select: { id: true },
+    });
+    if (!camera) throw new NotFoundException('Camera not found');
+    try {
+      return await this.inference.readLive(cameraId, atS);
+    } catch (e) {
+      throw new BadGatewayException(`Could not read the camera: ${e instanceof Error ? e.message : e}`);
+    }
+  }
 
   async uploadFrame(spaceId: string, cameraId: string, file: Express.Multer.File, user: JwtPayload) {
     await this.getManagedSpace(spaceId, user);

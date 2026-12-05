@@ -1,4 +1,5 @@
 import {
+  HttpCode,
   Body,
   Controller,
   Get,
@@ -19,7 +20,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import type { JwtPayload } from '../auth/strategies/jwt.strategy';
-import { CreateCameraDto, UpdateCameraDto } from './dto/camera.dto';
+import { CreateCameraDto, LiveReadDto, UpdateCameraDto } from './dto/camera.dto';
 import { CamerasService } from './cameras.service';
 
 @ApiTags('cameras')
@@ -75,6 +76,18 @@ export class CamerasController {
     @CurrentUser() user: JwtPayload,
   ) {
     return this.camerasService.uploadFrame(spaceId, cameraId, file, user);
+  }
+
+  // POST /spaces/:spaceId/cameras/:cameraId/live — read the camera now, next to what is saved; nothing is saved
+  @Post(':cameraId/live')
+  @HttpCode(200)
+  readLive(
+    @Param('spaceId', ParseUUIDPipe) spaceId: string,
+    @Param('cameraId', ParseUUIDPipe) cameraId: string,
+    @Body() dto: LiveReadDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.camerasService.readLive(spaceId, cameraId, dto.at_s, user);
   }
 
   // GET /spaces/:spaceId/cameras — all cameras with their slots and the lot's vehicle rates

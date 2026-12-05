@@ -89,6 +89,17 @@ class VideoFrameResponse(FrameResponse):
     position_s: float           # where in the video the frame was taken
 
 
+class StreamFrameRequest(BaseModel):
+    stream_url: str = Field(..., max_length=500, description="demo://cam1, or an HLS or RTSP address of an allowed host")
+    slots:      list[FrameSlot] = Field(..., min_length=1, max_length=200)
+    space_id:   Optional[str] = None
+    camera_id:  Optional[str] = None
+
+
+class StreamFrameResponse(FrameResponse):
+    position_s: Optional[float] = None  # where in the demo video the frame was taken; empty for a live stream
+
+
 class VideoInfo(BaseModel):
     duration_s:  float
     clock_start: str            # ISO time the shared clock started

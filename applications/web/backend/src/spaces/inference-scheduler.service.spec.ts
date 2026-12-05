@@ -1,5 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import { InferenceSchedulerService } from './inference-scheduler.service';
+import { InferenceSchedulerService, combineReads } from './inference-scheduler.service';
 
 describe('InferenceSchedulerService.analyseCamera', () => {
   const camera = {
@@ -207,5 +207,30 @@ describe('InferenceSchedulerService stream cameras', () => {
     expect(prisma.parking_slots.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'slot-a' }, data: expect.objectContaining({ occupied: false }) }),
     );
+  });
+});
+
+describe('combineReads', () => {
+  const read = (label: string, confidence: number, plate?: string) => ({
+    slot_id: 's1',
+    prediction: { label, confidence },
+    plates: plate ? [{ text_en: plate, confidence: 0.9 }] : [],
+  });
+
+  it('keeps the label most reads agree on, with their average confidence', () => {
+    const [r] = combineReads([[read('occupied', 0.93)], [read('empty', 0.99)], [read('empty', 0.95)]]);
+    expect(r.prediction).toEqual({ label: 'empty', confidence: 0.97 });
+    expect(r.plates).toEqual([]);
+  });
+
+  it('keeps the plate read most often, the longest one on a tie', () => {
+    const most = combineReads([
+      [read('occupied', 1, 'Dhaka Metro 21-8842')],
+      [read('occupied', 1, 'Dhaka Metro Kha 21-8842')],
+      [read('occupied', 1, 'Dhaka Metro Kha 21-8842')],
+    ]);
+    expect(most[0].plates?.[0].text_en).toBe('Dhaka Metro Kha 21-8842');
+    const tie = combineReads([[read('occupied', 1, 'Dhaka Metro 21-8842')], [read('occupied', 1, 'Dhaka Metro Kha 21-8842')]]);
+    expect(tie[0].plates?.[0].text_en).toBe('Dhaka Metro Kha 21-8842');
   });
 });

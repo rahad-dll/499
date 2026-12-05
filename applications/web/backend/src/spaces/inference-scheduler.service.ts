@@ -34,6 +34,42 @@ type FrameSlotResult = {
   plates?: { text_en?: string; confidence?: number }[];
 };
 
+// a stream camera is read this many times, this far apart, and the reads are combined per slot
+const STREAM_READS = 3;
+const STREAM_READ_GAP_MS = 1000;
+
+/**
+ * Combines several reads of one camera: per slot, the label most reads agree on (with their
+ * average confidence) and the plate read most often, the longest one on a tie.
+ */
+export function combineReads(reads: FrameSlotResult[][]): FrameSlotResult[] {
+  const bySlot = new Map<string, FrameSlotResult[]>();
+  for (const read of reads) for (const r of read) bySlot.set(r.slot_id, [...(bySlot.get(r.slot_id) ?? []), r]);
+
+  return [...bySlot.entries()].map(([slot_id, results]) => {
+    const count = new Map<string, number>();
+    for (const r of results) count.set(r.prediction?.label ?? 'unknown', (count.get(r.prediction?.label ?? 'unknown') ?? 0) + 1);
+    const label = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const agreeing = results.filter((r) => (r.prediction?.label ?? 'unknown') === label);
+    const confidence = agreeing.reduce((sum, r) => sum + (r.prediction?.confidence ?? 0), 0) / agreeing.length;
+
+    const texts = new Map<string, { n: number; confidence: number }>();
+    for (const r of agreeing) {
+      const best = r.plates?.find((p) => p.text_en);
+      if (!best?.text_en) continue;
+      const seen = texts.get(best.text_en);
+      texts.set(best.text_en, { n: (seen?.n ?? 0) + 1, confidence: Math.max(seen?.confidence ?? 0, best.confidence ?? 0) });
+    }
+    const plate = [...texts.entries()].sort((a, b) => b[1].n - a[1].n || b[0].length - a[0].length)[0];
+
+    return {
+      slot_id,
+      prediction: { label, confidence },
+      plates: plate ? [{ text_en: plate[0], confidence: plate[1].confidence }] : [],
+    };
+  });
+}
+
 @Injectable()
 export class InferenceSchedulerService implements OnModuleInit {
   private readonly logger = new Logger(InferenceSchedulerService.name);
@@ -261,12 +297,18 @@ export class InferenceSchedulerService implements OnModuleInit {
 
     let payload: { slots?: FrameSlotResult[] };
     if (useStream) {
-      payload = (await this.postJsonToAi('/api/v1/inference/stream-frame', {
-        space_id: camera.space_id,
-        camera_id: camera.id,
-        stream_url: streamUrl,
-        slots,
-      })) as { slots?: FrameSlotResult[] };
+      const reads: FrameSlotResult[][] = [];
+      for (let i = 0; i < STREAM_READS; i++) {
+        if (i) await new Promise((r) => setTimeout(r, STREAM_READ_GAP_MS));
+        const read = (await this.postJsonToAi('/api/v1/inference/stream-frame', {
+          space_id: camera.space_id,
+          camera_id: camera.id,
+          stream_url: streamUrl,
+          slots,
+        })) as { slots?: FrameSlotResult[] };
+        reads.push(read.slots ?? []);
+      }
+      payload = { slots: combineReads(reads) };
     } else if (useVideo) {
       payload = (await this.postJsonToAi('/api/v1/inference/video-frame', {
         space_id: camera.space_id,

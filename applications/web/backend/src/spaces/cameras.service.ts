@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   BadRequestException,
   ConflictException,
   Injectable,
@@ -38,6 +39,26 @@ export class CamerasService {
 
   // ── PUT /spaces/:spaceId/cameras/:cameraId/frame
   // Saves the camera's latest picture and reads its slots right away; the scheduler reads it again later.
+
+  // checks the user may watch the lot live
+  async assertCanWatch(spaceId: string, user: JwtPayload) {
+    await this.getManagedSpace(spaceId, user);
+  }
+
+  // reads one camera now for the live view, next to what is saved; nothing is saved
+  async readLive(spaceId: string, cameraId: string, atS: number | undefined, user: JwtPayload) {
+    await this.getManagedSpace(spaceId, user);
+    const camera = await this.prisma.cameras.findFirst({
+      where: { id: cameraId, space_id: spaceId, deleted_at: null },
+      select: { id: true },
+    });
+    if (!camera) throw new NotFoundException('Camera not found');
+    try {
+      return await this.inference.readLive(cameraId, atS);
+    } catch (e) {
+      throw new BadGatewayException(`Could not read the camera: ${e instanceof Error ? e.message : e}`);
+    }
+  }
 
   async uploadFrame(spaceId: string, cameraId: string, file: Express.Multer.File, user: JwtPayload) {
     await this.getManagedSpace(spaceId, user);
@@ -362,8 +383,10 @@ export class CamerasService {
       media_type: camera.media_type,
       media_size: camera.media_size,
       frame_uploaded_at: camera.frame_uploaded_at,
-      // what the AI reads for this camera: play it at (now - clock_start) mod duration_s
-      video: camera.frame_key ? null : demoVideo,
+      // live stream the browser can play (HLS); empty for a camera without one
+      playback_url: camera.source_type === 'rtsp' && /^https?:\/\//i.test(camera.rtsp_url ?? '') ? camera.rtsp_url : null,
+      // what the AI reads for a camera without a stream or picture: play it at (now - clock_start) mod duration_s
+      video: camera.frame_key || (camera.source_type === 'rtsp' && camera.rtsp_url) ? null : demoVideo,
       last_heartbeat: camera.last_heartbeat,
       created_at: camera.created_at,
       updated_at: camera.updated_at,
@@ -426,8 +449,9 @@ export class CamerasService {
   }
 
   private validateCamera(dto: { source_type: CameraSource; rtsp_url?: string | null }) {
-    if (dto.source_type === CameraSource.rtsp && !/^rtsps?:\/\/\S+$/i.test(dto.rtsp_url?.trim() ?? '')) {
-      throw new BadRequestException('An RTSP camera needs an rtsp:// URL.');
+    // a stream camera: its own rtsp:// address, or the HLS address a media server publishes it at
+    if (dto.source_type === CameraSource.rtsp && !/^(rtsps?|https?):\/\/\S+$/i.test(dto.rtsp_url?.trim() ?? '')) {
+      throw new BadRequestException('A stream camera needs an rtsp:// or https:// stream address.');
     }
   }
 

@@ -31,8 +31,47 @@ const CYCLE_LOCK_TIMEOUT_MS = 30 * 60 * 1000;
 type FrameSlotResult = {
   slot_id: string;
   prediction?: { label?: string; confidence?: number };
-  plates?: { text_en?: string; confidence?: number }[];
+  plates?: { text_en?: string; text_bn?: string; confidence?: number }[];
 };
+
+// a stream camera is read this many times, this far apart, and the reads are combined per slot
+const STREAM_READS = 3;
+const STREAM_READ_GAP_MS = 1000;
+// live reads older than this are not combined with a new one
+const LIVE_READ_WINDOW_MS = 15_000;
+
+/**
+ * Combines several reads of one camera: per slot, the label most reads agree on (with their
+ * average confidence) and the plate read most often, the longest one on a tie.
+ */
+export function combineReads(reads: FrameSlotResult[][]): FrameSlotResult[] {
+  const bySlot = new Map<string, FrameSlotResult[]>();
+  for (const read of reads) for (const r of read) bySlot.set(r.slot_id, [...(bySlot.get(r.slot_id) ?? []), r]);
+
+  return [...bySlot.entries()].map(([slot_id, results]) => {
+    const count = new Map<string, number>();
+    for (const r of results) count.set(r.prediction?.label ?? 'unknown', (count.get(r.prediction?.label ?? 'unknown') ?? 0) + 1);
+    const label = [...count.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    const agreeing = results.filter((r) => (r.prediction?.label ?? 'unknown') === label);
+    const confidence = agreeing.reduce((sum, r) => sum + (r.prediction?.confidence ?? 0), 0) / agreeing.length;
+
+    const texts = new Map<string, { n: number; confidence: number }>();
+    for (const r of agreeing) {
+      const best = r.plates?.find((p) => p.text_en);
+      if (!best?.text_en) continue;
+      const seen = texts.get(best.text_en);
+      texts.set(best.text_en, { n: (seen?.n ?? 0) + 1, confidence: Math.max(seen?.confidence ?? 0, best.confidence ?? 0) });
+    }
+    const plate = [...texts.entries()].sort((a, b) => b[1].n - a[1].n || b[0].length - a[0].length)[0];
+    const bangla = plate && agreeing.flatMap((r) => r.plates ?? []).find((p) => p.text_en === plate[0])?.text_bn;
+
+    return {
+      slot_id,
+      prediction: { label, confidence },
+      plates: plate ? [{ text_en: plate[0], text_bn: bangla, confidence: plate[1].confidence }] : [],
+    };
+  });
+}
 
 @Injectable()
 export class InferenceSchedulerService implements OnModuleInit {
@@ -176,7 +215,9 @@ export class InferenceSchedulerService implements OnModuleInit {
       where: {
         deleted_at: null,
         space: { deleted_at: null, status: 'active' },
-        ...(this.demoVideoOn() ? { slots: { some: { deleted_at: null } } } : { frame_key: { not: null } }),
+        ...(this.demoVideoOn()
+          ? { slots: { some: { deleted_at: null } } }
+          : { OR: [{ frame_key: { not: null } }, { rtsp_url: { not: null } }] }),
       },
       select: { id: true },
     });
@@ -236,27 +277,38 @@ export class InferenceSchedulerService implements OnModuleInit {
   }
 
   /**
-   * Reads a camera: its latest uploaded picture, or with no picture the shared demo video at the
-   * current moment. Saves occupancy of each slot and the plate of each occupied slot. Returns the
-   * number of slots updated.
+   * Reads a camera: a just-uploaded picture, else its live stream, else its latest uploaded picture,
+   * else the shared demo video at the current moment. Saves occupancy of each slot and the plate of
+   * each occupied slot. Returns the number of slots updated.
    */
   async analyseCamera(cameraId: string, image?: Buffer): Promise<number> {
     const camera = await this.prisma.cameras.findFirst({
       where: { id: cameraId, deleted_at: null },
       include: { slots: { where: { deleted_at: null }, select: { id: true, bbox: true } } },
     });
-    const useVideo = !!camera && !camera.frame_key && !image && this.demoVideoOn();
-    if (!camera || (!camera.frame_key && !useVideo)) return 0;
+    const streamUrl = camera?.source_type === 'rtsp' && camera.rtsp_url ? camera.rtsp_url : null;
+    const useStream = !!camera && !image && !!streamUrl;
+    const useVideo = !!camera && !image && !streamUrl && !camera.frame_key && this.demoVideoOn();
+    if (!camera || (!image && !useStream && !camera.frame_key && !useVideo)) return 0;
 
-    const slots = camera.slots.flatMap((slot) => {
-      const b = slot.bbox as { x1?: number; y1?: number; x2?: number; y2?: number } | null;
-      const ok = b && [b.x1, b.y1, b.x2, b.y2].every((v) => typeof v === 'number') && b.x2! > b.x1! && b.y2! > b.y1!;
-      return ok ? [{ slot_id: slot.id, x1: b.x1!, y1: b.y1!, x2: b.x2!, y2: b.y2! }] : [];
-    });
+    const slots = this.slotBoxes(camera.slots);
     if (!slots.length) return 0;
 
     let payload: { slots?: FrameSlotResult[] };
-    if (useVideo) {
+    if (useStream) {
+      const reads: FrameSlotResult[][] = [];
+      for (let i = 0; i < STREAM_READS; i++) {
+        if (i) await new Promise((r) => setTimeout(r, STREAM_READ_GAP_MS));
+        const read = (await this.postJsonToAi('/api/v1/inference/stream-frame', {
+          space_id: camera.space_id,
+          camera_id: camera.id,
+          stream_url: streamUrl,
+          slots,
+        })) as { slots?: FrameSlotResult[] };
+        reads.push(read.slots ?? []);
+      }
+      payload = { slots: combineReads(reads) };
+    } else if (useVideo) {
       payload = (await this.postJsonToAi('/api/v1/inference/video-frame', {
         space_id: camera.space_id,
         camera_id: camera.id,
@@ -275,19 +327,7 @@ export class InferenceSchedulerService implements OnModuleInit {
 
     const now = new Date();
     let updated = 0;
-    // current bookings of every slot on this camera, in one query
-    const bookings = await this.prisma.bookings.findMany({
-      where: {
-        slot_id: { in: slots.map((s) => s.slot_id) },
-        deleted_at: null,
-        status: { in: ['confirmed', 'pending'] },
-        scheduled_at: { lte: now },
-        hold_expires_at: { gte: now },
-      },
-      select: { id: true, slot_id: true, vehicle_plate: true },
-    });
-    const bookingBySlot = new Map<string, { id: string; vehicle_plate: string | null }>();
-    for (const b of bookings) if (b.slot_id && !bookingBySlot.has(b.slot_id)) bookingBySlot.set(b.slot_id, b);
+    const bookingBySlot = await this.currentBookings(slots.map((s) => s.slot_id), now);
 
     for (const result of payload.slots ?? []) {
       const booking = bookingBySlot.get(result.slot_id) ?? null;
@@ -316,6 +356,111 @@ export class InferenceSchedulerService implements OnModuleInit {
       updated++;
     }
     return updated;
+  }
+
+  // recent live reads per camera, combined so one noisy frame does not decide
+  private liveReads = new Map<string, { at: number; slots: FrameSlotResult[] }[]>();
+
+  /**
+   * Reads a camera now for the live view and puts it next to what is saved: per slot the live
+   * state (its last few reads combined), the saved state and whether they differ. Saves nothing.
+   */
+  async readLive(cameraId: string, atS?: number) {
+    const camera = await this.prisma.cameras.findFirst({
+      where: { id: cameraId, deleted_at: null },
+      include: {
+        slots: {
+          where: { deleted_at: null },
+          select: { id: true, bbox: true, slot_label: true, occupied: true, plate_text: true, plate_check: true, last_updated: true },
+        },
+      },
+    });
+    if (!camera) return null;
+    const slots = this.slotBoxes(camera.slots);
+    const streamUrl = camera.source_type === 'rtsp' && camera.rtsp_url ? camera.rtsp_url : null;
+    const useVideo = !streamUrl && !camera.frame_key && this.demoVideoOn();
+    const source = streamUrl ? 'stream' : camera.frame_key ? 'picture' : useVideo ? 'video' : null;
+    if (!slots.length || !source) return { camera_id: camera.id, source, reads: 0, slots: [] };
+
+    let read: { slots?: FrameSlotResult[] };
+    if (source === 'stream') {
+      read = (await this.postJsonToAi('/api/v1/inference/stream-frame', {
+        space_id: camera.space_id, camera_id: camera.id, stream_url: streamUrl, slots,
+      })) as { slots?: FrameSlotResult[] };
+    } else if (source === 'video') {
+      read = (await this.postJsonToAi('/api/v1/inference/video-frame', {
+        space_id: camera.space_id, camera_id: camera.id, slots, ...(atS !== undefined ? { at_s: atS } : {}),
+      })) as { slots?: FrameSlotResult[] };
+    } else {
+      read = (await this.postToAi(
+        '/api/v1/inference/frame',
+        { space_id: camera.space_id, camera_id: camera.id },
+        await this.downloadPhoto(camera.frame_key!),
+        basename(camera.frame_key!),
+        { slots: JSON.stringify(slots) },
+      )) as { slots?: FrameSlotResult[] };
+    }
+
+    const now = Date.now();
+    const recent = [...(this.liveReads.get(camera.id) ?? []), { at: now, slots: read.slots ?? [] }]
+      .filter((r) => now - r.at <= LIVE_READ_WINDOW_MS)
+      .slice(-STREAM_READS);
+    this.liveReads.set(camera.id, recent);
+    const live = combineReads(recent.map((r) => r.slots));
+
+    const bookingBySlot = await this.currentBookings(slots.map((s) => s.slot_id), new Date());
+    const saved = new Map(camera.slots.map((s) => [s.id, s]));
+    return {
+      camera_id: camera.id,
+      source,
+      reads: recent.length,
+      slots: live.map((result) => {
+        const booking = bookingBySlot.get(result.slot_id) ?? null;
+        const confidence = result.prediction?.confidence ?? 0;
+        const occupied = !!booking || (result.prediction?.label === 'occupied' && confidence >= 0.9);
+        const best = result.plates?.[0];
+        const plate = occupied
+          ? this.withPlateCheck({ plate_text: best?.text_en ?? null }, booking)
+          : { plate_text: null, plate_check: null };
+        const s = saved.get(result.slot_id);
+        // plates differ only when they disagree in two or more places, as in the booking check
+        const differs =
+          occupied !== !!s?.occupied || (occupied && comparePlates(plate.plate_text, s?.plate_text) === 'mismatch');
+        return {
+          slot_id: result.slot_id,
+          slot_label: s?.slot_label ?? null,
+          live: { occupied, confidence, plate_text_bn: occupied ? (best?.text_bn ?? null) : null, ...plate },
+          saved: { occupied: !!s?.occupied, plate_text: s?.plate_text ?? null, plate_check: s?.plate_check ?? null, last_updated: s?.last_updated ?? null },
+          differs,
+        };
+      }),
+    };
+  }
+
+  // slot boxes with all four sides, as the AI expects them
+  private slotBoxes(slots: { id: string; bbox: unknown }[]) {
+    return slots.flatMap((slot) => {
+      const b = slot.bbox as { x1?: number; y1?: number; x2?: number; y2?: number } | null;
+      const ok = b && [b.x1, b.y1, b.x2, b.y2].every((v) => typeof v === 'number') && b.x2! > b.x1! && b.y2! > b.y1!;
+      return ok ? [{ slot_id: slot.id, x1: b.x1!, y1: b.y1!, x2: b.x2!, y2: b.y2! }] : [];
+    });
+  }
+
+  // current booking of each slot, in one query
+  private async currentBookings(slotIds: string[], now: Date) {
+    const bookings = await this.prisma.bookings.findMany({
+      where: {
+        slot_id: { in: slotIds },
+        deleted_at: null,
+        status: { in: ['confirmed', 'pending'] },
+        scheduled_at: { lte: now },
+        hold_expires_at: { gte: now },
+      },
+      select: { id: true, slot_id: true, vehicle_plate: true },
+    });
+    const bySlot = new Map<string, { id: string; vehicle_plate: string | null }>();
+    for (const b of bookings) if (b.slot_id && !bySlot.has(b.slot_id)) bySlot.set(b.slot_id, b);
+    return bySlot;
   }
 
   private getS3Client(): S3Client {

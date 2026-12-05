@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, RefreshCw, ScanLine, X } from "lucide-react";
+import { Loader2, Radio, RefreshCw, ScanLine, X } from "lucide-react";
 import { DEMO_CAMERA_FEED } from "@/components/portal/CameraFeed";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -20,7 +20,8 @@ import {
   type LiveSlotState,
 } from "@/lib/spaces/live-view";
 import { parkingSpacesRepository, spaceKeys } from "@/lib/spaces/repository";
-import type { CameraDetail, CameraSlot, PlateCheck, SpaceCameras } from "@/lib/spaces/types";
+import type { CameraDetail, CameraSlot, LiveSlotRead, PlateCheck, SpaceCameras } from "@/lib/spaces/types";
+import { useLiveCameras } from "@/lib/spaces/use-live-cameras";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
@@ -64,8 +65,9 @@ const PLATE_CHECK: Record<PlateCheck, { text: string; variant: "success" | "dest
   unknown: { text: "Unchecked", variant: "secondary" },
 };
 
-function boxTag(slot: CameraSlot, state: LiveSlotState): string {
-  if (state === "occupied") return `slot ${slot.slot_label}: ${slot.plate_text || "occupied"}`;
+function boxTag(slot: CameraSlot, state: LiveSlotState, live?: LiveSlotRead): string {
+  const plate = live ? live.live.plate_text : slot.plate_text;
+  if (state === "occupied") return `slot ${slot.slot_label}: ${plate || "occupied"}`;
   if (state === "free") return `slot ${slot.slot_label}: FREE`;
   return `slot ${slot.slot_label}`;
 }
@@ -98,12 +100,52 @@ export function LiveSlotView({
   );
   const camera: CameraDetail | undefined = query.data?.cameras.find((c) => c.id === cameraId);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  // the server's footage, unless it would not play (then the bundled demo clip)
-  const video = camera?.video && camera.video.url !== failedUrl ? camera.video : null;
+  // the camera's live stream when it has one
+  const stream = camera?.playback_url && camera.playback_url !== failedUrl ? camera.playback_url : null;
+  // otherwise the server's footage, unless it would not play (then the bundled demo clip)
+  const video = !stream && camera?.video && camera.video.url !== failedUrl ? camera.video : null;
   const src = video?.url ?? DEMO_CAMERA_FEED.src;
+
+  // live AI reads, only while switched on
+  const [liveOn, setLiveOn] = useState(false);
+  const live = useLiveCameras(spaceId, liveOn);
+  const liveRead = liveOn ? live.reads[cameraId] : undefined;
+  const liveError = liveOn ? (live.errors[cameraId] ?? live.error) : null;
+  const liveBySlot = new Map((liveRead?.slots ?? []).map((s) => [s.slot_id, s]));
+  const stateOf = (slot: CameraSlot): LiveSlotState => {
+    const read = liveBySlot.get(slot.id);
+    if (!read || slot.status !== "active") return liveSlotState(slot);
+    return read.live.occupied ? "occupied" : "free";
+  };
 
   const player = useRef<HTMLVideoElement>(null);
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
+
+  // play the live stream: natively where the browser can, otherwise with hls.js
+  useEffect(() => {
+    const el = player.current;
+    if (!el || !stream) return;
+    if (el.canPlayType("application/vnd.apple.mpegurl")) {
+      el.src = stream;
+      return;
+    }
+    let hls: { destroy(): void } | null = null;
+    let cancelled = false;
+    void import("hls.js").then(({ default: Hls }) => {
+      if (cancelled || !Hls.isSupported()) return;
+      const h = new Hls({ liveSyncDurationCount: 2 });
+      h.on(Hls.Events.ERROR, (_e, data) => {
+        if (data.fatal) setFailedUrl(stream);
+      });
+      h.loadSource(stream);
+      h.attachMedia(el);
+      hls = h;
+    });
+    return () => {
+      cancelled = true;
+      hls?.destroy();
+    };
+  }, [stream]);
 
   // keep the player on the shared clock, so it shows what the AI is reading
   useEffect(() => {
@@ -126,7 +168,12 @@ export function LiveSlotView({
   const frameWidth = camera?.frame_width || natural?.width || 1920;
   const frameHeight = camera?.frame_height || natural?.height || 1080;
   const slots = [...(camera?.slots ?? [])].sort((a, b) => compareSlotLabels(a.slot_label, b.slot_label));
-  const summary = liveSummary(slots);
+  const summary = liveOn && liveRead
+    ? slots.reduce(
+      (c, slot) => ({ ...c, [stateOf(slot)]: c[stateOf(slot)] + 1 }),
+      { total: slots.length, occupied: 0, free: 0, unknown: 0, off: 0 },
+    )
+    : liveSummary(slots);
   const readAt = lastReadAt(slots);
   const title = camera?.label || spaceName;
 
@@ -151,8 +198,21 @@ export function LiveSlotView({
         </div>
         <div className="ml-auto flex items-center gap-3">
           <span className="text-xs text-muted-foreground" title={readAt ? formatDateTime(readAt) : undefined}>
-            {readAt ? `AI read ${agoText(readAt, now) ?? formatDateTime(readAt)}` : camera ? "No AI reading yet" : null}
+            {liveOn
+              ? liveRead
+                ? `Live AI read ${agoText(liveRead.read_at, now) ?? formatDateTime(liveRead.read_at)}`
+                : liveError ?? "Starting live AI…"
+              : readAt ? `AI read ${agoText(readAt, now) ?? formatDateTime(readAt)}` : camera ? "No AI reading yet" : null}
           </span>
+          <Button
+            variant={liveOn ? "default" : "outline"}
+            size="sm"
+            aria-pressed={liveOn}
+            onClick={() => setLiveOn((on) => !on)}
+          >
+            <Radio className={cn("size-3.5", liveOn && "animate-pulse")} />
+            Live AI
+          </Button>
           <Button variant="outline" size="sm" onClick={() => void query.reload()} disabled={query.loading}>
             <RefreshCw className={cn("size-3.5", query.loading && "animate-spin")} />
             Refresh
@@ -192,9 +252,9 @@ export function LiveSlotView({
           >
             <video
               ref={player}
-              key={src}
-              src={src}
-              poster={video ? undefined : DEMO_CAMERA_FEED.poster}
+              key={stream ?? src}
+              src={stream ? undefined : src}
+              poster={video || stream ? undefined : DEMO_CAMERA_FEED.poster}
               autoPlay
               muted
               loop
@@ -202,7 +262,8 @@ export function LiveSlotView({
               disablePictureInPicture
               aria-label={`Camera footage: ${title}`}
               onError={() => {
-                if (video) setFailedUrl(video.url);
+                if (stream) setFailedUrl(stream);
+                else if (video) setFailedUrl(video.url);
               }}
               onLoadedMetadata={(e) =>
                 setNatural({ width: e.currentTarget.videoWidth, height: e.currentTarget.videoHeight })
@@ -212,15 +273,20 @@ export function LiveSlotView({
             {slots.map((slot) => {
               const box = boxPercent(slot.bbox, frameWidth, frameHeight);
               if (!box) return null;
-              const state = liveSlotState(slot);
+              const state = stateOf(slot);
+              const read = liveBySlot.get(slot.id);
               return (
                 <div
                   key={slot.id}
-                  className={cn("absolute rounded-[3px] border-2 transition-colors duration-500", BOX_TONE[state])}
+                  className={cn(
+                    "absolute rounded-[3px] border-2 transition-colors duration-500",
+                    BOX_TONE[state],
+                    read?.differs && "ring-2 ring-amber-400 ring-offset-1 ring-offset-black/40",
+                  )}
                   style={{ left: `${box.left}%`, top: `${box.top}%`, width: `${box.width}%`, height: `${box.height}%` }}
                 >
                   <span className={cn("absolute left-[-2px] max-w-[calc(100%+40px)]", box.top < 6 ? "top-0" : "bottom-full mb-0.5", " truncate rounded-sm px-1.5 py-px text-[10px] font-bold leading-4 text-white sm:text-[11px]", TAG_TONE[state])}>
-                    {boxTag(slot, state)}
+                    {boxTag(slot, state, read)}
                   </span>
                 </div>
               );
@@ -251,10 +317,13 @@ export function LiveSlotView({
                 </thead>
                 <tbody>
                   {slots.map((slot) => {
-                    const state = liveSlotState(slot);
-                    const confidence = percent(slot.confidence_score);
-                    const plateConfidence = percent(slot.plate_confidence);
-                    const check = slot.plate_check ? PLATE_CHECK[slot.plate_check] : null;
+                    const state = stateOf(slot);
+                    const read = liveBySlot.get(slot.id);
+                    const confidence = percent(read ? read.live.confidence : slot.confidence_score);
+                    const plateConfidence = read ? null : percent(slot.plate_confidence);
+                    const plateText = read ? read.live.plate_text : slot.plate_text;
+                    const plateCheck = read ? read.live.plate_check : slot.plate_check;
+                    const check = plateCheck ? PLATE_CHECK[plateCheck] : null;
                     return (
                       <tr key={slot.id} className="border-b border-border/70 align-top last:border-0">
                         <td className="py-2.5 pr-2 font-semibold">{slot.slot_label}</td>
@@ -263,11 +332,17 @@ export function LiveSlotView({
                           {confidence && (state === "occupied" || state === "free") && (
                             <span className="block text-xs text-muted-foreground">{confidence} sure</span>
                           )}
+                          {read && (
+                            <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                              saved: {read.saved.occupied ? "occupied" : "free"}
+                              {read.differs && <Badge variant="warning">Differs</Badge>}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5">
-                          {state === "occupied" && slot.plate_text ? (
+                          {state === "occupied" && plateText ? (
                             <>
-                              <span className="block font-medium leading-snug">{slot.plate_text}</span>
+                              <span className="block font-medium leading-snug">{plateText}</span>
                               <span className="mt-1 flex flex-wrap items-center gap-1.5">
                                 {check && <Badge variant={check.variant}>{check.text}</Badge>}
                                 {plateConfidence && (
@@ -288,7 +363,11 @@ export function LiveSlotView({
               </table>
             )}
             <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-              {failedUrl && !video
+              {liveOn
+                ? "Live AI reads the camera now and shows it next to the saved reading; slots marked Differs changed since the last save."
+                : stream
+                ? "The footage is the camera's live stream. The server reads every slot every few minutes; switch on Live AI to read it now."
+                : failedUrl && !video
                 ? "The server's footage would not load, so a demo recording is shown; the slot readings are still the server's."
                 : video
                 ? "The footage plays on the same clock the AI reads. The server reads every slot every few minutes, so a car that just arrived or left can take a few minutes to show."

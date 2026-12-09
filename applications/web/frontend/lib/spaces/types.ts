@@ -127,6 +127,30 @@ export interface CameraSlot {
   occupied: boolean;
   confidence_score: number | null;
   last_updated: string | null;
+  /** plate of the car in the slot, English (e.g. "Dhaka Metro Ga 12-3456"); null when empty */
+  plate_text?: string | null;
+  plate_confidence?: number | null;
+  plate_read_at?: string | null;
+  /** the read plate against the slot's current booking; null when the slot is empty */
+  plate_check?: PlateCheck | null;
+}
+
+/**
+ * - `match`: the booked car is in the slot
+ * - `mismatch`: a different car is in a booked slot
+ * - `no_booking`: a car is parked without a current booking
+ * - `unknown`: no plate read, or the booking has no plate
+ */
+export type PlateCheck = "match" | "mismatch" | "no_booking" | "unknown";
+
+/**
+ * The shared demo video the AI reads for a camera without an uploaded picture.
+ * Every viewer plays it at (now - clock_start) mod duration_s, so all see the same moment.
+ */
+export interface CameraVideo {
+  url: string;
+  duration_s: number;
+  clock_start: string;
 }
 
 /** A camera with its slots, from the cameras endpoints. */
@@ -139,7 +163,43 @@ export interface CameraDetail {
   frame_width: number | null;
   frame_height: number | null;
   status: CameraStatus;
+  /** null when the camera has an uploaded picture or the server's demo video is off */
+  video?: CameraVideo | null;
+  /** live stream (HLS) for the player; null without one */
+  playback_url?: string | null;
+  frame_uploaded_at?: string | null;
   slots: CameraSlot[];
+}
+
+/** A slot's live state next to its saved state. */
+export interface LiveSlotRead {
+  slot_id: string;
+  slot_label: string | null;
+  live: {
+    occupied: boolean;
+    confidence: number;
+    plate_text: string | null;
+    plate_text_bn: string | null;
+    plate_check: PlateCheck | null;
+  };
+  saved: {
+    occupied: boolean;
+    plate_text: string | null;
+    plate_check: PlateCheck | null;
+    last_updated: string | null;
+  };
+  /** true when live and saved disagree */
+  differs: boolean;
+}
+
+/** A live read of one camera. */
+export interface LiveCameraRead {
+  camera_id: string;
+  source: "stream" | "video" | "picture" | null;
+  /** number of reads combined */
+  reads: number;
+  read_at: string;
+  slots: LiveSlotRead[];
 }
 
 /** The lot's hourly rate for one vehicle type (paisa). */

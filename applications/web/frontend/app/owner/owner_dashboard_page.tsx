@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { InfoTip } from "@/components/InfoTip";
+import { CameraFeed } from "@/components/portal/CameraFeed";
 import { LiveStatus } from "@/components/portal/LiveStatus";
 import { OwnerShell } from "@/components/portal/OwnerShell";
 import { CardGridSkeleton } from "@/components/portal/PageSkeleton";
@@ -292,7 +293,7 @@ export default function OwnerDashboardPage() {
         {spacesLoading ? (
           <LoadingRegion label="Loading cameras…" className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {Array.from({ length: 3 }, (_, i) => (
-              <Skeleton key={i} className="h-[68px] rounded-2xl" />
+              <Skeleton key={i} className="aspect-[16/12] rounded-2xl" />
             ))}
           </LoadingRegion>
         ) : spacesError ? (
@@ -320,15 +321,18 @@ export default function OwnerDashboardPage() {
         ) : (
           <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {cameras.slice(0, 6).map(({ camera, space }) => (
-              <div key={camera.id} className="flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3.5">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/12 text-teal-600 dark:text-brand">
-                  <Video className="size-[18px]" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{camera.label || space.name}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{camera.rtsp_url}</span>
-                </span>
-                <CameraStatusBadge status={camera.status} />
+              <div key={camera.id} className="overflow-hidden rounded-2xl border border-border bg-card">
+                <CameraFeed label={camera.label || space.name} className="aspect-video" />
+                <div className="flex items-center gap-3 px-4 py-3.5">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/12 text-teal-600 dark:text-brand">
+                    <Video className="size-[18px]" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">{camera.label || space.name}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{camera.rtsp_url}</span>
+                  </span>
+                  <CameraStatusBadge status={camera.status} />
+                </div>
               </div>
             ))}
           </div>
